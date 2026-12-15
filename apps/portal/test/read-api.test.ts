@@ -17,9 +17,10 @@ import { runMigrations } from "@/lib/db/migrate";
 import { auditLog, operatorApiKey, site, tenant, user } from "@/lib/db/schema";
 import { generateIngestKey } from "@/lib/ingest-key";
 import { generateReadKey, hashReadKey, READ_KEY_PATTERN } from "@/lib/read-key";
-import { READ_API_LIMIT, resetRateLimits, takeToken } from "@/lib/rate-limit";
+import { env, READ_API_DEFAULT_LIMIT } from "@/lib/env";
+import { resetRateLimits, takeToken } from "@/lib/rate-limit";
 import { truncatedClientIp } from "@/lib/client-ip";
-import { LOOKUP_LIMIT_PER_IP } from "@/lib/read-api";
+import { lookupLimitPerIp, PAGE_DEFAULT, PAGE_MAX } from "@/lib/read-api";
 import { GET as getApi } from "@/app/api/v1/api/route";
 import { GET as getProjects } from "@/app/api/v1/projects/route";
 import { GET as getWeb } from "@/app/api/v1/web/route";
@@ -86,6 +87,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  delete process.env.READ_API_LIMIT;
   resetRateLimits();
   umami.requests.length = 0;
 });
@@ -269,9 +271,10 @@ describe("API authentication", () => {
 
 describe("request limit", () => {
   it("returns 429 with Retry-After after the limit, per key", async () => {
+    process.env.READ_API_LIMIT = "5";
     const a = await newKey("a");
     const b = await newKey("b");
-    for (let i = 0; i < READ_API_LIMIT; i++) {
+    for (let i = 0; i < 5; i++) {
       expect((await call(getProjects, "/api/v1/projects", a.key)).status).toBe(200);
     }
     const limited = await call(getProjects, "/api/v1/projects", a.key);
@@ -279,6 +282,23 @@ describe("request limit", () => {
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
     // Another key is not affected.
     expect((await call(getProjects, "/api/v1/projects", b.key)).status).toBe(200);
+  });
+
+  it("READ_API_LIMIT sets the limit; empty or invalid values keep the default", () => {
+    expect(READ_API_DEFAULT_LIMIT).toBe(300);
+    expect(env.readApiLimit).toBe(300);
+    for (const raw of ["", " ", "0", "-5", "1.5", "abc", "1e3"]) {
+      process.env.READ_API_LIMIT = raw;
+      expect(env.readApiLimit, raw).toBe(300);
+    }
+    process.env.READ_API_LIMIT = " 1000 ";
+    expect(env.readApiLimit).toBe(1000);
+  });
+
+  it("one client can use its whole key: the per-IP limit is above the per-key one", () => {
+    expect(lookupLimitPerIp()).toBeGreaterThan(env.readApiLimit);
+    process.env.READ_API_LIMIT = "1000";
+    expect(lookupLimitPerIp()).toBeGreaterThan(1000);
   });
 
   it("the window reopens after one minute", () => {
@@ -294,13 +314,15 @@ describe("per-IP limit before the lookup", () => {
   const unknown = `nrk_zzzzzzzz_${"A".repeat(43)}`;
 
   it("after the limit, key guesses get 429 without querying the database; another IP carries on", async () => {
+    process.env.READ_API_LIMIT = "5";
+    const limit = lookupLimitPerIp();
     const select = vi.spyOn(db, "select");
-    for (let i = 0; i < LOOKUP_LIMIT_PER_IP; i++) expect((await withIp("203.0.113.7", unknown)).status).toBe(401);
-    expect(select).toHaveBeenCalledTimes(LOOKUP_LIMIT_PER_IP);
+    for (let i = 0; i < limit; i++) expect((await withIp("203.0.113.7", unknown)).status).toBe(401);
+    expect(select).toHaveBeenCalledTimes(limit);
     const limited = await withIp("203.0.113.7", unknown);
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect(select).toHaveBeenCalledTimes(LOOKUP_LIMIT_PER_IP);
+    expect(select).toHaveBeenCalledTimes(limit);
     // The same /24 counts together; another IP does not.
     expect((await withIp("203.0.113.200", unknown)).status).toBe(429);
     expect((await withIp("198.51.100.9", unknown)).status).toBe(401);
@@ -308,8 +330,9 @@ describe("per-IP limit before the lookup", () => {
   });
 
   it("a header without the key format does not use up the limit or touch the database", async () => {
+    process.env.READ_API_LIMIT = "5";
     const select = vi.spyOn(db, "select");
-    for (let i = 0; i < LOOKUP_LIMIT_PER_IP + 5; i++) {
+    for (let i = 0; i < lookupLimitPerIp() + 5; i++) {
       expect((await call(getProjects, "/api/v1/projects", "garbage", undefined, { "x-forwarded-for": "192.0.2.1" })).status).toBe(401);
     }
     expect(select).not.toHaveBeenCalled();
@@ -329,7 +352,7 @@ describe("per-IP limit before the lookup", () => {
 describe("responses", () => {
   it("/projects lists only active projects, without the Umami ID or personal data", async () => {
     const { key } = await newKey();
-    const res = await call(getProjects, "/api/v1/projects", key);
+    const res = await call(getProjects, `/api/v1/projects?limit=${PAGE_MAX}`, key);
     const body = (await res.json()) as { projects: { id: string; name: string; slug: string }[] };
     expect(body.projects.find((p) => p.id === activeTenantId)).toMatchObject({
       name: "Active Project",
@@ -344,7 +367,7 @@ describe("responses", () => {
 
   it("/web brings the dashboard totals and leaves a removed project out, without calling it in Umami", async () => {
     const { key } = await newKey();
-    const res = await call(getWeb, "/api/v1/web?period=30d", key);
+    const res = await call(getWeb, `/api/v1/web?period=30d&limit=${PAGE_MAX}`, key);
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       period: { key: string };
@@ -359,7 +382,7 @@ describe("responses", () => {
 
   it("/api brings volume and latency of the active projects", async () => {
     const { key } = await newKey();
-    const res = await call(getApi, "/api/v1/api", key);
+    const res = await call(getApi, `/api/v1/api?limit=${PAGE_MAX}`, key);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { period: { key: string }; projects: { id: string; totals: { requests: number } }[] };
     expect(body.period.key).toBe("7d");
@@ -378,7 +401,7 @@ describe("responses", () => {
     const { key } = await newKey();
     umami.down = true;
     try {
-      const body = (await (await call(getWeb, "/api/v1/web", key)).json()) as {
+      const body = (await (await call(getWeb, `/api/v1/web?limit=${PAGE_MAX}`, key)).json()) as {
         unavailable: number;
         projects: { id: string; totals: unknown }[];
       };
@@ -387,5 +410,118 @@ describe("responses", () => {
     } finally {
       umami.down = false;
     }
+  });
+});
+
+describe("project filter and pagination (#199)", () => {
+  type Body = { projects: { id: string; slug: string }[]; nextCursor: string | null; error?: { code: string } };
+  const ENDPOINTS = [
+    ["/api/v1/projects", getProjects],
+    ["/api/v1/web", getWeb],
+    ["/api/v1/api", getApi],
+  ] as const;
+  const FILTERED = ENDPOINTS.slice(1);
+  // Names in the opposite order of the slugs: the pages follow the slug.
+  const PAGED = ["p1", "p2", "p3", "p4", "p5"].map((s) => `${SLUG}${s}`);
+  const websiteOf = new Map<string, string>();
+  let key: string;
+
+  beforeAll(async () => {
+    key = (await newKey("pages")).key;
+    for (const [i, slug] of PAGED.entries()) {
+      const [t] = await db.insert(tenant).values({ name: `Paged ${9 - i}`, slug }).returning();
+      const umamiWebsiteId = randomUUID();
+      websiteOf.set(slug, umamiWebsiteId);
+      umami.websites.set(umamiWebsiteId, { id: umamiWebsiteId, name: slug, domain: `${slug}.example` });
+      await db.insert(site).values({ tenantId: t!.id, name: slug, domain: `${slug}.example`, umamiWebsiteId });
+    }
+    await db.insert(tenant).values({ name: "Pending", slug: `${SLUG}pending`, status: "pending" });
+  });
+
+  async function get(route: typeof getWeb, path: string, params: [string, string][] = []) {
+    const res = await call(route, `${path}?${new URLSearchParams(params)}`, key);
+    return { status: res.status, body: (await res.json()) as Body };
+  }
+  const filter = (...slugs: string[]) => slugs.map((s): [string, string] => ["project", s]);
+
+  it("one slug and several slugs bring only those projects, and only their sites reach Umami", async () => {
+    for (const [path, route] of FILTERED) {
+      const one = await get(route, path, filter(PAGED[2]!));
+      expect(one.body.projects.map((p) => p.slug), path).toEqual([PAGED[2]]);
+      expect(one.body.nextCursor, path).toBeNull();
+      // Repeated slugs count once.
+      const several = await get(route, path, filter(PAGED[3]!, PAGED[0]!, PAGED[3]!));
+      expect(several.body.projects.map((p) => p.slug), path).toEqual([PAGED[0], PAGED[3]]);
+    }
+    const called = (slug: string) => umami.requests.some((r) => r.path.includes(websiteOf.get(slug)!));
+    expect(PAGED.map(called)).toEqual([true, false, true, true, false]);
+  });
+
+  it("an unknown, removed or pending slug gets the same 400, even next to a valid one", async () => {
+    for (const [path, route] of FILTERED) {
+      const answers = [];
+      for (const slug of [`${SLUG}nothing`, `${SLUG}removed`, `${SLUG}pending`, "", "a\0b", "' OR 1=1 --"]) {
+        answers.push(await get(route, path, filter(slug)), await get(route, path, filter(PAGED[0]!, slug)));
+      }
+      for (const a of answers) expect(a, path).toEqual(answers[0]);
+      expect(answers[0]).toMatchObject({ status: 400, body: { error: { code: "invalid_project" } } });
+    }
+    expect(umami.requests).toEqual([]);
+  });
+
+  it("walking the pages returns every active project exactly once, ordered by slug", async () => {
+    const active = (await db.select({ slug: tenant.slug }).from(tenant).where(eq(tenant.status, "active"))).map((t) => t.slug);
+    for (const [path, route] of ENDPOINTS) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const params: [string, string][] = [["limit", "2"], ...(cursor ? [["cursor", cursor] as [string, string]] : [])];
+        const { status, body }: { status: number; body: Body } = await get(route, path, params);
+        expect(status).toBe(200);
+        expect(body.projects.length).toBe(Math.min(2, active.length - seen.length));
+        seen.push(...body.projects.map((p) => p.slug));
+        cursor = body.nextCursor;
+      } while (cursor);
+      expect(seen, path).toEqual([...active].sort());
+    }
+  });
+
+  it("pages combine with the filter, and a page reads only its own sites", async () => {
+    const first = await get(getWeb, "/api/v1/web", [...filter(...PAGED), ["limit", "3"]]);
+    expect(first.body.projects.map((p) => p.slug)).toEqual(PAGED.slice(0, 3));
+    expect(umami.requests.some((r) => r.path.includes(websiteOf.get(PAGED[3]!)!))).toBe(false);
+    const second = await get(getWeb, "/api/v1/web", [...filter(...PAGED), ["limit", "3"], ["cursor", first.body.nextCursor!]]);
+    expect(second.body.projects.map((p) => p.slug)).toEqual(PAGED.slice(3));
+    expect(second.body.nextCursor).toBeNull();
+    // A last page that is exactly full has no next one.
+    const full = await get(getWeb, "/api/v1/web", [...filter(...PAGED), ["limit", "5"]]);
+    expect(full.body.nextCursor).toBeNull();
+  });
+
+  it("the cursor still works after its project is removed", async () => {
+    const first = await get(getApi, "/api/v1/api", [...filter(...PAGED), ["limit", "2"]]);
+    await db.update(tenant).set({ status: "removed" }).where(eq(tenant.slug, PAGED[1]!));
+    try {
+      const rest = filter(PAGED[0]!, ...PAGED.slice(2));
+      const next = await get(getApi, "/api/v1/api", [...rest, ["cursor", first.body.nextCursor!]]);
+      expect(next.body.projects.map((p) => p.slug)).toEqual(PAGED.slice(2));
+    } finally {
+      await db.update(tenant).set({ status: "active" }).where(eq(tenant.slug, PAGED[1]!));
+    }
+  });
+
+  it("an invalid limit or cursor gets 400 on the three endpoints", async () => {
+    expect(PAGE_DEFAULT).toBeLessThanOrEqual(PAGE_MAX);
+    for (const [path, route] of ENDPOINTS) {
+      for (const limit of ["0", "-1", "1.5", "abc", "", String(PAGE_MAX + 1), "9".repeat(30)]) {
+        const res = await get(route, path, [["limit", limit]]);
+        expect(res, `${path} ${limit}`).toMatchObject({ status: 400, body: { error: { code: "invalid_limit" } } });
+      }
+      for (const cursor of ["", "!!", "a", Buffer.from("a\0b").toString("base64url")]) {
+        const res = await get(route, path, [["cursor", cursor]]);
+        expect(res, `${path} ${cursor}`).toMatchObject({ status: 400, body: { error: { code: "invalid_cursor" } } });
+      }
+    }
+    expect(umami.requests).toEqual([]);
   });
 });

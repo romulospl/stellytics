@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { DemoContext, OperatorContext } from "../../access";
 import { db } from "../../db";
 import { site, tenant } from "../../db/schema";
@@ -27,18 +27,19 @@ export type ActiveTenantSites = {
 // Active projects with their non-archived sites, for the global dashboards (#29).
 // A removed or pending project is left out of the comparisons (E2 spec, section 6);
 // an active project with no site is included with an empty list.
-export async function listActiveTenantSites(ctx: OperatorContext): Promise<ActiveTenantSites[]> {
+// `tenantIds` restricts the reading to those projects (a page of the read API, #199).
+export async function listActiveTenantSites(ctx: OperatorContext, tenantIds?: string[]): Promise<ActiveTenantSites[]> {
   void ctx;
-  return activeTenantSites();
+  return activeTenantSites(tenantIds);
 }
 
 // Same shape for the public demo's operator view, restricted to the demo
 // tenant: no other project is read.
 export async function listDemoTenantSites(ctx: DemoContext): Promise<ActiveTenantSites[]> {
-  return activeTenantSites(ctx.tenantId);
+  return activeTenantSites([ctx.tenantId]);
 }
 
-async function activeTenantSites(onlyTenantId?: string): Promise<ActiveTenantSites[]> {
+async function activeTenantSites(onlyTenantIds?: string[]): Promise<ActiveTenantSites[]> {
   const rows = await db
     .select({
       tenantId: tenant.id,
@@ -49,7 +50,7 @@ async function activeTenantSites(onlyTenantId?: string): Promise<ActiveTenantSit
     })
     .from(tenant)
     .leftJoin(site, and(eq(site.tenantId, tenant.id), isNull(site.archivedAt)))
-    .where(and(eq(tenant.status, "active"), onlyTenantId ? eq(tenant.id, onlyTenantId) : undefined))
+    .where(and(eq(tenant.status, "active"), onlyTenantIds ? inArray(tenant.id, onlyTenantIds) : undefined))
     .orderBy(asc(tenant.name), asc(site.createdAt));
 
   const byTenant = new Map<string, ActiveTenantSites>();

@@ -2,7 +2,6 @@
 // key, in memory. With more than one portal instance the limit applies per
 // instance; for the expected use (a few SCF keys) that is enough.
 
-export const READ_API_LIMIT = 60;
 const WINDOW_MS = 60_000;
 
 type Entry = { windowStart: number; used: number };
@@ -10,7 +9,7 @@ const entries = new Map<string, Entry>();
 
 export type RateResult = { ok: true } | { ok: false; retryAfterSeconds: number };
 
-export function takeToken(key: string, now: number = Date.now(), limit: number = READ_API_LIMIT): RateResult {
+export function takeToken(key: string, now: number, limit: number): RateResult {
   // Discards expired windows when the map grows (there is one entry per key and
   // per truncated IP), so memory does not grow without bound.
   if (entries.size > 10_000) {

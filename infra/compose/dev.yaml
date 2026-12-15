@@ -107,6 +107,8 @@ services:
       # Sign-up with prior approval (#49, ADR 0007): true leaves new projects
       # pending until an operator approves them at /operator/approvals.
       SIGNUP_APPROVAL: ${SIGNUP_APPROVAL:-false}
+      # Requests per minute per key of the SCF read API (#199).
+      READ_API_LIMIT: ${READ_API_LIMIT:-300}
       # Public demo: slug of the tenant shown at /demo; empty = sample data.
       DEMO_TENANT_SLUG: ${DEMO_TENANT_SLUG:-}
       # Gateway address in the installation tag shown on each site's page.

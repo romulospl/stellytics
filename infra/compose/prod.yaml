@@ -135,6 +135,8 @@ services:
       MAIL_FROM: ${MAIL_FROM:-}
       # Sign-up with prior approval (#49, ADR 0007); off by default.
       SIGNUP_APPROVAL: ${SIGNUP_APPROVAL:-false}
+      # Requests per minute per key of the SCF read API (#199).
+      READ_API_LIMIT: ${READ_API_LIMIT:-300}
       # Public demo: slug of the one tenant shown without sign-in at
       # /demo and /operator. Empty: sample data.
       DEMO_TENANT_SLUG: ${DEMO_TENANT_SLUG:-}

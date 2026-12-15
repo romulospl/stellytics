@@ -15,7 +15,7 @@ The interface is in English, because the audience is the Stellar ecosystem proje
 | `/operator` | The SCF operator view of the demo project |
 | `/p/<slug>` | Public card of the demo project (30-day totals only). Any other slug answers 404 before anything is read; `/p` alone redirects to the demo project's card |
 | `/docs`, `/docs/<slug>` | Documentation index and the guides of this repository, rendered from their Markdown files; `mermaid` blocks are drawn as diagrams |
-| `/api/v1/projects`, `/api/v1/web`, `/api/v1/api` | Read-only API for the SCF, authenticated by a read key ([ADR 0006](../../docs/decisions.md#0006-scf-read-api)) |
+| `/api/v1/projects`, `/api/v1/web`, `/api/v1/api` | Read-only API for the SCF, authenticated by a read key, with project filter and pagination ([reference](../../docs/guide/read-api.md), [ADR 0006](../../docs/decisions.md#0006-scf-read-api)) |
 | `/api/health` | Answers `{"ok":true}` without reading the database or Umami; used by the container healthcheck and the external monitoring probe |
 
 ### What the demo shows
@@ -114,6 +114,7 @@ Use `127.0.0.1`, not `localhost`: if another program listens on the same port ov
 | `BETTER_AUTH_SECRET` | Yes | Secret of the session layer (generate with `openssl rand -base64 32` in production) |
 | `BETTER_AUTH_URL` | No | Public URL of the portal (default `http://localhost:3000`) |
 | `DEMO_TENANT_SLUG` | No | Slug of the one project shown in the demo. Empty: sample data |
+| `READ_API_LIMIT` | No | Requests per minute per key of the read API (default `300`; empty or invalid values use it). The limit per truncated IP is twice this value |
 | `RUN_MIGRATIONS` | No | `true` applies the Drizzle migrations at server startup |
 | `UMAMI_URL` | No | Internal Umami address (default `http://127.0.0.1:3001`, published only by `infra/compose/umami-port.yaml`; in Compose, `http://umami:3000`) |
 | `UMAMI_API_KEY` | For real data | API key of the service account. Without it the portal starts, but reads no web statistics |

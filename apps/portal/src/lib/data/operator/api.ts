@@ -31,19 +31,25 @@ type Row = {
   p95: number | null;
 };
 
-export async function getApiOverview(ctx: OperatorContext, period: Period): Promise<ProjectApiStats[]> {
+// `tenantIds` restricts the reading to those projects (a page of the read API, #199).
+export async function getApiOverview(
+  ctx: OperatorContext,
+  period: Period,
+  tenantIds?: string[],
+): Promise<ProjectApiStats[]> {
   // The context filters nothing here: requiring it proves that the caller is an operator.
   void ctx;
-  return apiOverview(period);
+  return apiOverview(period, tenantIds);
 }
 
 // Same numbers for the public demo's operator view, restricted to the demo
 // tenant: no other project is read.
 export async function getDemoApiOverview(ctx: DemoContext, period: Period): Promise<ProjectApiStats[]> {
-  return apiOverview(period, ctx.tenantId);
+  return apiOverview(period, [ctx.tenantId]);
 }
 
-async function apiOverview(period: Period, onlyTenantId?: string): Promise<ProjectApiStats[]> {
+async function apiOverview(period: Period, onlyTenantIds?: string[]): Promise<ProjectApiStats[]> {
+  if (onlyTenantIds?.length === 0) return [];
   // Active projects, non-archived services and the end of each one's last
   // rolled-up hour (the (tenant_id, bucket_start) index serves it).
   const projects = await sql<
@@ -53,7 +59,7 @@ async function apiOverview(period: Period, onlyTenantId?: string): Promise<Proje
       (SELECT count(*) FROM api_service s WHERE s.tenant_id = t.id AND s.archived_at IS NULL) AS services,
       (SELECT max(bucket_start) + interval '1 hour' FROM api_metric_1h m WHERE m.tenant_id = t.id) AS until
     FROM tenant t
-    WHERE t.status = 'active' ${onlyTenantId ? sql`AND t.id = ${onlyTenantId}` : sql``}
+    WHERE t.status = 'active' ${onlyTenantIds ? sql`AND t.id IN ${sql(onlyTenantIds)}` : sql``}
     ORDER BY t.name`;
   if (projects.length === 0) return [];
 

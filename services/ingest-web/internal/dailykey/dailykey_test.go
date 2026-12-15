@@ -34,6 +34,18 @@ func TestSameDaySameToken(t *testing.T) {
 	}
 }
 
+func TestTokenOnGivesTheSameTokenAndItsDay(t *testing.T) {
+	k := &Keys{now: at(14, 23)}
+	token, day := k.TokenOn(siteA, ip, ua)
+	if token != k.Token(siteA, ip, ua) || day != "2026-12-14" {
+		t.Errorf("TokenOn = %q, %q; want the token of Token and 2026-12-14", token, day)
+	}
+	k.now = at(15, 0)
+	if next, day := k.TokenOn(siteA, ip, ua); next == token || day != "2026-12-15" {
+		t.Errorf("next day: TokenOn = %q, %q", next, day)
+	}
+}
+
 func TestInputsSeparateTokens(t *testing.T) {
 	k := &Keys{now: at(14, 10)}
 	base := k.Token(siteA, ip, ua)

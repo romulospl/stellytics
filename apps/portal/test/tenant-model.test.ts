@@ -187,6 +187,79 @@ describe("ingestion views (D4)", () => {
     expect(rows).toEqual([{ prefix: valid, tenant_id: active.id, service_name: "api" }]);
   });
 
+  it("ingest_site also gives the domain, which the gateway compares with the Origin", async () => {
+    const active = await createTenant();
+    const website = randomUUID();
+    await db.insert(site).values({ tenantId: active.id, name: "Live", domain: "origin.example", umamiWebsiteId: website });
+    const rows = await asRole<{ domain: string }>(
+      "stellytics_ingest",
+      `select domain from ingest_site where umami_website_id = '${website}'`,
+    );
+    expect(rows).toEqual([{ domain: "origin.example" }]);
+  });
+
+  describe("visitor erasure requests (decision 0021)", () => {
+    class Rollback extends Error {}
+    // Runs the calls as the gateway's user and counts the rows as the owner, in
+    // a transaction rolled back at the end.
+    async function queued(calls: string[], before = ""): Promise<number> {
+      let n = -1;
+      await sql
+        .begin(async (tx) => {
+          if (before) await tx.unsafe(before);
+          await tx.unsafe("SET LOCAL ROLE stellytics_ingest");
+          for (const call of calls) await tx.unsafe(call);
+          await tx.unsafe("RESET ROLE");
+          const [row] = await tx.unsafe("select count(*)::int as n from visitor_erasure_request");
+          n = row!.n as number;
+          throw new Rollback();
+        })
+        .catch((error) => {
+          if (!(error instanceof Rollback)) throw error;
+        });
+      return n;
+    }
+    const enqueue = (website: string, token = "token-a") =>
+      `select visitor_erasure_enqueue('${website}', '${token}', '2026-12-15')`;
+
+    it("the gateway adds a request once, for any registered site, even one that no longer accepts ingestion", async () => {
+      const active = await createTenant();
+      const removed = await createTenant("removed");
+      const live = randomUUID();
+      const gone = randomUUID();
+      await db.insert(site).values([
+        { tenantId: active.id, name: "Live", domain: "erase.example", umamiWebsiteId: live },
+        { tenantId: removed.id, name: "Gone", domain: "erase-gone.example", umamiWebsiteId: gone },
+      ]);
+      const before = await queued([]);
+      expect(await queued([enqueue(live), enqueue(live), enqueue(live, "token-b")])).toBe(before + 2);
+      expect(await queued([enqueue(gone), enqueue(randomUUID())])).toBe(before + 1);
+    });
+
+    it("a flood stops at the cap", async () => {
+      const active = await createTenant();
+      const live = randomUUID();
+      await db.insert(site).values({ tenantId: active.id, name: "Live", domain: "flood.example", umamiWebsiteId: live });
+      const fill = `insert into visitor_erasure_request (umami_website_id, token, day)
+        select '${live}', 'fill-' || n, '2026-12-15' from generate_series(1, 10000) n`;
+      expect(await queued([enqueue(live)], fill)).toBe((await queued([], fill)));
+    });
+
+    it("the gateway's user cannot read, change or empty the queue, and the collector cannot add to it", async () => {
+      const denied = [
+        ["stellytics_ingest", "select 1 from visitor_erasure_request"],
+        ["stellytics_ingest", "insert into visitor_erasure_request values (gen_random_uuid(), 'x', now())"],
+        ["stellytics_ingest", "update visitor_erasure_request set token = 'y'"],
+        ["stellytics_ingest", "delete from visitor_erasure_request"],
+        ["stellytics_ingest", "truncate visitor_erasure_request"],
+        ["stellytics_collector", `select visitor_erasure_enqueue(gen_random_uuid(), 'x', '2026-12-15')`],
+      ] as const;
+      for (const [role, query] of denied) {
+        await expect(asRole(role, query), `${role}: ${query}`).rejects.toThrow(/permission denied/);
+      }
+    });
+  });
+
   it("the ingestion users read neither the tables nor each other's view", async () => {
     const denied = [
       ["stellytics_ingest", 'select 1 from "user"'],

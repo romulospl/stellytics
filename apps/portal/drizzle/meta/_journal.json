@@ -99,6 +99,13 @@
       "when": 1797351911000,
       "tag": "0013_keep_aggregates",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797359121739,
+      "tag": "0014_visitor_erasure",
+      "breakpoints": true
     }
   ]
 }

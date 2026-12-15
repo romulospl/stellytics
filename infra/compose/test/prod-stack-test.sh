@@ -98,9 +98,12 @@ license_files=$(compose exec -T portal sh -c 'find /app -path "*/node_modules/*"
 [ -z "$license_files" ] || fail "portal image contains removed dependencies: $license_files"
 
 [ "$(get ingest.localhost /healthz)" = 200 ] || fail "gateway at /healthz"
-for path in /api/send /api/heartbeat /api/websites /api/record /x; do
+for path in /api/send /api/heartbeat /api/websites /api/record /y; do
   [ "$(get ingest.localhost "$path")" = 404 ] || fail "ingestion host should give 404 at $path"
 done
+# The visitor's erasure request (decision 0021) reaches the gateway, which only
+# takes a POST there: a GET gets the gateway's 405, not Caddy's 404.
+[ "$(get ingest.localhost /x)" = 405 ] || fail "ingestion host should route /x to the gateway"
 # The bare root sends a browser to the portal demo.
 [ "$(curl -sk --resolve ingest.localhost:443:127.0.0.1 -o /dev/null -w '%{http_code} %{redirect_url}' https://ingest.localhost/)" = "302 https://portal.localhost/demo" ] || fail "ingestion host root should redirect to /demo"
 # On the portal host, /api/heartbeat belongs to Next (404), not Umami.

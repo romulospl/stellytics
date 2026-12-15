@@ -136,7 +136,7 @@ services:
       dockerfile: services/ingest-web/Dockerfile
     image: stellytics-ingest-web:dev
     environment:
-      # User that only reads ingest_site.
+      # User that only reads ingest_site and queues visitors' erasure requests.
       DATABASE_URL: postgresql://stellytics_ingest:${STELLYTICS_INGEST_DB_PASSWORD:-stellytics_ingest}@postgres:5432/stellytics
       UMAMI_URL: http://umami:3000
       CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-x-stellytics-client-ip}

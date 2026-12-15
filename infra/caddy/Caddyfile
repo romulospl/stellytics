@@ -2,7 +2,7 @@
 #
 # Rules checked in the #14 review (infra/README.md):
 # - no route leads to Umami, neither the UI nor the API (#62);
-# - the gateway publishes only /e, /c, /s/ and /healthz; the rest answers 404,
+# - the gateway publishes only /e, /x, /c, /s/ and /healthz; the rest answers 404,
 #   except /healthz/stack, which Caddy itself answers (stack check);
 # - the collector publishes only OTLP (HTTP at /v1/traces, /v1/metrics and
 #   /v1/logs, and gRPC), always with an ingest key; other methods on those
@@ -75,7 +75,7 @@
 			respond "unavailable" 503
 		}
 	}
-	@gateway path /e /c /s/* /healthz
+	@gateway path /e /x /c /s/* /healthz
 	handle @gateway {
 		encode zstd gzip
 		reverse_proxy ingest-web:8080

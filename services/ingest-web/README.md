@@ -107,7 +107,8 @@ It comes from `RemoteAddr`. `X-Forwarded-For` is only read when the connection a
 - **IP:** Umami receives only the truncated IP (last IPv4 octet zeroed, IPv6 cut at /48) and geolocates from it. The full IP does not go to the database, the log or the cache.
 - **Logs:** no record carries IP, `X-Forwarded-For` or `User-Agent`. A panic is handled by the gateway itself, because `net/http` would log it with the client's address.
 - **Cookies:** no response sets a cookie, and the incoming `Cookie` is not relayed to Umami. The script uses neither cookies nor storage (see `packages/tracker`).
-- **Personal data:** Umami stores browser, system, device type, screen, language and the country, region and city of the truncated IP. None of this identifies a person, so there is no data subject to erasure.
+- **What Umami keeps per session:** browser, system, device class and country. It also writes screen, language, region and city when it creates the session; the rollup job blanks them on every run, and the visitor token once its UTC day ends (decision 0018). The page title is dropped here and never reaches Umami.
+- **Session ID:** a pseudonym valid for one UTC day. It depends on the visitor token, keyed with a random key that lives only in this process's memory (`internal/dailykey`), so nobody can recompute it after the day ends. Whether what is stored is personal data, and the erasure paths, are in [`docs/privacy.md`](../../docs/privacy.md), section 7.
 - **Tests:** `privacy_test.go` (logs and cookies) and `e2e/privacy_test.go`. The latter sends known IPs through `X-Forwarded-For` and checks two things: that the session's country in Umami came from the truncated IP, and that no text column in the `umami` and `stellytics` databases contains the full IP.
 
 ## Configuration

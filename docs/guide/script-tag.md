@@ -34,9 +34,11 @@ Put the same tag inside `<head>` in `app/layout.tsx` (in JSX, write `crossOrigin
 ## What a page view carries
 
 - Website ID, hostname and path (plus only `utm_*` parameters).
-- Referrer without query, page title, language and screen size.
+- Referrer without query.
 
-**Do not put personal data in paths or titles**, such as `/profile/maria@example.com`: they would be stored.
+The script also sends the page title, the language and the screen size, and none of them is kept: the gateway drops the title, and the language and screen size are blanked within minutes (every 15 by default).
+
+**Do not put personal data in paths**, such as `/profile/maria@example.com`: they would be stored.
 
 ## Ad blockers
 

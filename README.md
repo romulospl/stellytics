@@ -2,7 +2,7 @@
 
 Open-source **web and API analytics** for projects in the [Stellar](https://stellar.org) ecosystem, built for the *Web and API Analytics for Stellar Ecosystem Projects* RFP of the [Stellar Community Fund](https://communityfund.stellar.org) (SCF).
 
-Each project measures the usage of its website and API. SCF operators get one comparable view across projects. Nothing is collected that identifies a visitor.
+Each project measures the usage of its website and API. SCF operators get one comparable view across projects. The script uses no cookies and keeps no identifier in the browser, and visitor events are pseudonymised at collection.
 
 > **Status: public demo.** The ingestion pipelines, the dashboards and the production infrastructure are implemented and tested in CI, and a proof of concept is live at [stellytics.xyz](https://stellytics.xyz). The demo shows **sample data, not real usage**, until a real project is configured for it. This version of the portal is public and read-only: it has no sign-up and no login. There are no pilots yet.
 
@@ -25,7 +25,7 @@ stellytics is a free, shared platform where the numbers come from measurement in
 
 ## What it measures
 
-**Web**, collected in the browser with no cookies and no personal data:
+**Web**, collected in the browser with no cookies and no persistent identifier:
 
 - page views and unique visitors;
 - referrers;
@@ -50,12 +50,15 @@ The goal is GDPR compliance **without a consent banner**.
 |---|---|
 | IP address | The last IPv4 octet is discarded (for IPv6 only the /48 is kept) before geolocation. The full IP is never stored, not even in logs |
 | Browser | No cookies, no `localStorage`, no persistent identifier |
+| Visitors | Counted per UTC day. The session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day |
 | Umami | Session recording and heatmaps are off |
 | API | Traces, spans and logs are dropped at the collector; only counters and histograms per normalized route are kept |
-| Retention | Web: raw events for 7 days, daily aggregates for 25 months. API metrics: 35 days at full detail, 25 months as aggregates |
-| Residency | Data stays in the region of the VPS and the backup bucket the operator chooses. The proof of concept runs in Brazil; production moves to an EU region in Tranche 1 |
+| Retention | Web: raw events for 7 days, hourly and daily counts for 25 months. API metrics: 35 days at full detail, 25 months as aggregates |
+| Residency | Data stays in the region of the VPS and, when backups are on, of the backup bucket the operator chooses. The proof of concept runs in Brazil; production moves to an EU region in Tranche 1 |
 
-Retention details, erasure and the known gaps are in [`docs/privacy.md`](docs/privacy.md). Section 8 of that document has the provisional list of jurisdictions where opt-in may be required (EU/EEA, Germany, France, United Kingdom), pending legal advice.
+Visitor events are pseudonymised at collection: the session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day. After that day nobody, including the operator, can link stored events to a person. Raw events are deleted after 7 days; only counts remain.
+
+What is stored, retention, erasure and the known limits are in [`docs/privacy.md`](docs/privacy.md), which is not legal advice.
 
 ## How it works
 
@@ -80,7 +83,7 @@ flowchart LR
   A -->|OTLP| C
   U --> PG
   C -->|counters and histograms| PG
-  R -->|1 min → 1 h → 1 day, retention| PG
+  R -->|API rollups, web aggregates, retention| PG
   P --> U
   P --> PG
   V[Visitor or SCF reviewer] --> P
@@ -98,9 +101,9 @@ There are two flows, and they never mix:
 | Web ingestion gateway | Go | Anti-bot (rate limiting, JS execution proof, per-IP fingerprint limit), IP truncation and a cap on relays to Umami to contain saturation ([ADR 0011](docs/decisions.md#0011-umami-relay-limit)) |
 | [Umami](https://umami.is) v3.4.1 | Next.js | Web analytics engine, used without a fork and never exposed |
 | API collector | OpenTelemetry Collector + Go components | Key-based authentication, route normalization and metric storage |
-| Rollup | Go | Rolls up 1-minute API metrics into 1 hour and 1 day and applies retention (API metrics and Umami web events) |
-| Database | PostgreSQL 17 | Separate databases: `umami` (web analytics) and `stellytics` (projects, keys and API metrics) |
-| Infra | Docker Compose, Caddy, shell install scripts | One VPS, continuous encrypted backups to S3-compatible storage, rebuildable from this repository ([ADR 0016](docs/decisions.md#0016-production-on-a-vps)) |
+| Rollup | Go | Rolls up 1-minute API metrics into 1 hour and 1 day, turns each closed day of web events into counts, and applies retention (API metrics and Umami web events) |
+| Database | PostgreSQL 17 | Separate databases: `umami` (web analytics) and `stellytics` (projects, keys, API metrics and web aggregates) |
+| Infra | Docker Compose, Caddy, shell install scripts | One VPS, optional continuous encrypted backups to S3-compatible storage, rebuildable from this repository ([ADR 0016](docs/decisions.md#0016-production-on-a-vps)) |
 | Monitoring | Prometheus, blackbox exporter, Alertmanager | Separate host: availability of the portal, web ingestion and API ingestion measured from the outside, with email alerts ([ADR 0005](docs/decisions.md#0005-external-monitoring)) |
 
 In production every service runs in Docker Compose. Caddy is the only one with public ports: it terminates TLS and forwards the portal, web ingestion and API ingestion (OTLP over HTTP and gRPC) over the Docker network.
@@ -168,13 +171,13 @@ Put the printed key in `UMAMI_API_KEY`, in the root `.env`, and recreate the por
 
 ## Production deployment
 
-Production is one Debian/Ubuntu VPS with Docker Compose. It runs the portal, the web gateway, the OTLP API, Umami, Postgres with continuous encrypted backup (WAL-G to S3-compatible storage) and Caddy.
+Production is one Debian/Ubuntu VPS with Docker Compose. It runs the portal, the web gateway, the OTLP API, Umami, Postgres and Caddy. Continuous encrypted backup (WAL-G to S3-compatible storage) is optional: without a bucket there is no backup.
 
 | Step | What to do | Tool |
 |---|---|---|
-| 1. Prerequisites | Debian/Ubuntu VPS, DNS, an S3 bucket and SMTP | `sudo ./init.sh` |
-| 2. Configuration | Fill in domains, SMTP and the backup bucket; secrets are generated by `init.sh` | `.env.production` |
-| 3. Deploy | Build and start the services and the daily backup timer | `sudo ./deploy.sh` |
+| 1. Prerequisites | Debian/Ubuntu VPS and DNS; optionally an S3 bucket for backups | `sudo ./init.sh` |
+| 2. Configuration | Fill in the domains and, for backups, the bucket; secrets are generated by `init.sh` | `.env.production` |
+| 3. Deploy | Build and start the services and, with a bucket, the daily backup timer | `sudo ./deploy.sh` |
 | 4. Analytics | Change Umami's initial password and set up its API key | `infra/scripts/admin-tunnel.sh` tunnel |
 | 5. Monitoring | External probes and email alerts on a second host | `infra/monitoring/configure.sh` |
 
@@ -191,16 +194,16 @@ services/            Single Go module (go.mod)
   ingest-web/        Web ingestion gateway
   collector/         OpenTelemetry collector (OCB manifest)
     components/      Key authentication, route normalization, Postgres exporter
-  rollup/            API metric rollups and retention
+  rollup/            API metric rollups, web aggregates and retention
   loadtest/          Load testing tool (web and API)
   internal/          Shared code for the Go tests (database with the portal migrations)
 infra/               Docker Compose, Caddy, monitoring and operations scripts
 examples/            Reference integrations (HTML, SPA, SSR, backend with OTel)
 scripts/             Dependency license and vulnerability checks
-docs/                decisions, specs, guides, runbooks and progress log
+docs/                decisions, specs, guides and runbooks
 ```
 
-The portal, the script, each Go service, `infra/` and `examples/` have their own `README.md`.
+The portal, the script, the Go services (`ingest-web`, `collector`, `rollup`, `loadtest`), `infra/` and `examples/` have their own `README.md`.
 
 - **TypeScript:** pnpm workspaces (`apps/*`, `packages/*`, `examples/*`) and Turborepo. pnpm only installs versions published at least 14 days ago (`minimumReleaseAge` in `pnpm-workspace.yaml`).
 - **Go:** a single module, in `services/`.
@@ -209,7 +212,7 @@ The portal, the script, each Go service, `infra/` and `examples/` have their own
 
 Every PR runs [`ci.yml`](.github/workflows/ci.yml): lint, type checks and tests for TypeScript and Go, the end-to-end tests on the local Compose stack, the full production stack with a local S3 (Caddy routes, backup and restore) and the monitoring stack. The check to require is the `ci` aggregator.
 
-- **Dependencies locked** by lockfile, and only releases at least 14 days old (pnpm and [Renovate](renovate.json)).
+- **Dependencies locked** by lockfile, and only releases at least 14 days old (enforced by pnpm; a [Renovate](renovate.json) configuration is in the repository, but the app is not installed yet).
 - **Licenses and vulnerabilities** checked by [`dependencies.yml`](.github/workflows/dependencies.yml). Only OSI-approved licenses are accepted, with temporary, dated exceptions (`scripts/licenses/allowed.json`) and third-party attribution in [`docs/third-party-notices.md`](docs/third-party-notices.md). To avoid distributing sharp/libvips (LGPL-3.0), the portal's image optimizer is disabled and `/_next/image` returns 404.
 - **Ad blockers:** [`adblock.yml`](.github/workflows/adblock.yml) checks daily that the most widely used block lists let the script and the ingestion routes through.
 - These two workflows stay out of the `ci` aggregator, because their results change without any code change.

@@ -210,7 +210,11 @@ export default async function PublicCardPage({ params }: { params: Promise<{ slu
           How this is measured
         </h2>
         <ul className="max-w-[62ch] space-y-3 text-muted">
-          <li>Every figure is measured by the platform itself, not reported by the project.</li>
+          <li>
+            {sample
+              ? "This card shows sample data. For a real project, every figure is measured by the platform itself, not reported by the project."
+              : "Every figure is measured by the platform itself, not reported by the project."}
+          </li>
           <li>The page shows totals only, never a single visitor, page or endpoint.</li>
           <li>No cookies, no browser storage and no stored IP addresses.</li>
           <li>

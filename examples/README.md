@@ -52,7 +52,7 @@ The tag goes into the HTML the server generates, and navigation through `<Link>`
 ### Requirements
 
 - **HTTPS:** the JS execution proof uses `crypto.subtle`, which the browser only provides on HTTPS or `localhost`. On a plain HTTP page, the script does not send events.
-- **No cookie or consent:** the script stores no cookie or storage, and the IP is truncated at the gateway.
+- **No cookie:** the script stores no cookie or storage, and the IP is truncated at the gateway. Whether your site needs a consent notice is your project's decision ([`docs/privacy.md`](../docs/privacy.md)).
 - **To change versions,** change the path and the `integrity` in your own HTML. The script never updates itself.
 
 ## Running locally

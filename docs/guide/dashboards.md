@@ -16,7 +16,7 @@ What each number on the dashboards means. Open the public demo at `/demo` to see
 - **Custom events:** the 10 most frequent [custom events](custom-events.md).
 - **Wallet connections:** wallets chosen and disconnections, when you use the [Wallets Kit](wallets-kit.md) adapter.
 
-Unique visitors are an estimate made without cookies, not a count of people.
+Unique visitors are counted per UTC day: someone who returns on another day counts again. The number is not a count of people.
 
 ## API service dashboard
 

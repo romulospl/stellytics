@@ -124,8 +124,8 @@ Versions v1.0.0 to v1.3.0 stay as they were published and do not have `window.st
 
 - **HTTPS:** the JS execution proof uses `crypto.subtle`, which the browser only provides on HTTPS or `localhost`. On a plain HTTP page the script does not send events.
 - The script requests a challenge at `GET /c`, solves the proof and sends a page view at `POST /e` to the origin it was loaded from. Events from clients that fail the proof are silently dropped (`204`).
-- A page view carries: site ID, hostname, path (plus only the `utm_*` parameters), referrer without query or fragment, title, language and screen size.
-- **Do not put personal data in paths or titles** (for example `/profile/maria@example.com`): they would be stored.
+- A page view carries: site ID, hostname, path (plus only the `utm_*` parameters), referrer without query or fragment, title, language and screen size. The title, the language and the screen size are not kept: the gateway drops the title, and the other two are blanked within minutes (every 15 by default).
+- **Do not put personal data in paths** (for example `/profile/maria@example.com`): they would be stored.
 - Archived site or removed project: the gateway responds as if it had accepted and drops the event. If the numbers do not show up, check the site ID before anything else.
 
 ### 3.4.1 Custom events (v1.2.0 or newer)
@@ -249,7 +249,7 @@ Both dashboards have the period selector **Last 24 hours, 7 days, 30 days, 90 da
 - Lists of **Referrers, Countries, Devices and Browsers**.
 - **Custom events:** the 10 custom events with the most occurrences in the period, as a number of events (not visitors).
 - **Wallet connections:** how many times each wallet was chosen (`wallet_selected`, by wallet name) and the total disconnections (`wallet_disconnected`). Only shown with the Wallets Kit adapter (section 3.4.1).
-- A unique visitor is an estimate made without a cookie or persistent identifier in the browser (see section 7); the exact criterion is Umami's and was not verified here, so do not treat the number as a count of people.
+- Unique visitors are counted per site and per UTC day, without a cookie or persistent identifier in the browser (see section 7): someone who returns on another day counts again, so do not treat the number as a count of people.
 - If Umami is down, the dashboard shows "Web analytics is unavailable right now"; try again in a few minutes.
 
 ### 5.2 API service dashboard (`/services/[serviceId]`)
@@ -285,5 +285,6 @@ How to read the numbers and the limits:
 ## 7. Privacy summary
 
 - **Web:** no cookie, no `localStorage` or `sessionStorage`. The gateway **truncates the IP** (last octet on IPv4, /48 on IPv6) before geolocation, and the full IP is not stored. Session recording and heatmaps are turned off.
+- Visitor events are pseudonymised at collection: the session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day. After that day nobody, including the operator, can link stored events to a person. Raw events are deleted after 7 days; only counts remain.
 - **API:** only counters and histograms per route, method and status; traces, spans and logs are dropped.
 - Since it uses no cookie, the script does not require a consent banner **by itself**; the legal decision is your project's. The roles, what is stored and the points of attention are in [`docs/privacy.md`](privacy.md), which is not legal advice.

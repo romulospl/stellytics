@@ -81,11 +81,11 @@ sequenceDiagram
 In plain words:
 
 1. The project pastes one line into its site, which loads the tracking script (pinned version, with a hash to check that it has not been altered).
-2. The script sends only basic data about each page viewed: address, referrer, title, language and screen size. It uses no cookies and stores nothing in the browser.
+2. The script sends only basic data about each page viewed: address, referrer, title, language and screen size. It uses no cookies and stores nothing in the browser. The title is dropped by the gateway, and the language and screen size are blanked within minutes.
 3. Before accepting the event, the gateway requires a small computation done by the browser (proof that real JavaScript is running, which stops most robots) and limits how many different "devices" a single address can simulate.
-4. The gateway erases the last part of the IP (the last number in IPv4; in IPv6, everything beyond the /48 prefix) before handing the event to Umami. The full IP is never written.
+4. The gateway erases the last part of the IP (the last number in IPv4; in IPv6, everything beyond the /48 prefix) before handing the event to Umami. The full IP is never written. It also adds a visitor token keyed with a random key that lives only in its memory and changes every UTC day, so a visitor's session ID cannot be recomputed after the day ends ([decision 0018](decisions.md#0018-daily-random-key-for-the-umami-session-id)).
 5. Umami, which is not reachable from outside, stores the event. Once a UTC day ends, the rollup job turns its events into counts in the `stellytics` database, kept for 25 months, and the individual events are deleted after 7 days ([decision 0019](decisions.md#0019-web-aggregates)).
-6. The portal adds the aggregates of the closed days to the current day, read from Umami, and shows the numbers only to the owner of the site.
+6. The portal adds the aggregates of the closed days to the current day, read from Umami, and shows the numbers. In this version it shows them in the public demo, for the one demo project, and to SCF operators through the read API; no other project has a page.
 
 More details: [`services/ingest-web/README.md`](../services/ingest-web/README.md), [`packages/tracker`](../packages/tracker/), [`umami.md`](umami.md) and [ADR 0001](decisions.md#0001-base-tool).
 

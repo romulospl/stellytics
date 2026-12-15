@@ -179,11 +179,13 @@ func umamiTestDB(t *testing.T) *pgxpool.Pool {
 			distinct_id varchar(50), created_at timestamptz not null);
 		CREATE TABLE website_event (event_id uuid primary key default gen_random_uuid(), website_id uuid, session_id uuid not null,
 			visit_id uuid, event_type int not null default 1, event_name varchar(50), referrer_domain varchar(500),
-			hostname varchar(100), created_at timestamptz not null default CURRENT_TIMESTAMP);
+			url_path varchar(500) not null default '/', url_query varchar(500), referrer_path varchar(500), referrer_query varchar(500),
+			page_title varchar(500), tag varchar(50), utm_source varchar(255), utm_medium varchar(255), utm_campaign varchar(255),
+			utm_content varchar(255), utm_term varchar(255), hostname varchar(100), created_at timestamptz not null default CURRENT_TIMESTAMP);
 		CREATE TABLE event_data (event_data_id uuid primary key default gen_random_uuid(), website_id uuid,
-			website_event_id uuid not null, data_key varchar(500) not null, string_value varchar(500),
+			website_event_id uuid not null, data_key varchar(500) not null, string_value varchar(500), number_value decimal(19,4),
 			data_type int not null default 1, created_at timestamptz not null);
-		CREATE TABLE revenue (revenue_id uuid primary key default gen_random_uuid(), created_at timestamptz not null)`)
+		CREATE TABLE revenue (revenue_id uuid primary key default gen_random_uuid(), website_id uuid, session_id uuid, created_at timestamptz not null)`)
 	if err != nil {
 		t.Fatal(err)
 	}

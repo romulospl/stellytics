@@ -215,3 +215,57 @@ func TestE2EWebParity(t *testing.T) {
 		t.Errorf("dimensions = %+v\nUmami        %+v", got.Dimensions, dimensions.Dimensions)
 	}
 }
+
+// The visitor erasure on the real Umami schema: every column the search reads
+// exists, and the rows of the session leave every table the gateway fills.
+func TestE2EEraseVisitor(t *testing.T) {
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, envOr("UMAMI_DATABASE_URL", "postgres://umami:umami@127.0.0.1:5432/umami"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	website, at := pgtest.NewUUID(t), time.Now().UTC()
+	tables := []string{"event_data", "revenue", "website_event", "session"}
+	t.Cleanup(func() {
+		for _, table := range tables {
+			_, _ = db.Exec(ctx, "DELETE FROM "+table+" WHERE website_id = $1", website)
+		}
+	})
+	for _, path := range []string{"/profile/maria", "/profile/mariana"} {
+		session, event := pgtest.NewUUID(t), pgtest.NewUUID(t)
+		exec("INSERT INTO session (session_id, website_id, created_at) VALUES ($1, $2, $3)", session, website, at)
+		exec(`INSERT INTO website_event (event_id, website_id, session_id, visit_id, created_at, url_path, event_type)
+			VALUES ($1, $2, $3, $4, $5, $6, 1)`, event, website, session, pgtest.NewUUID(t), at, path)
+		exec(`INSERT INTO event_data (event_data_id, website_id, website_event_id, data_key, string_value, data_type, created_at)
+			VALUES ($1, $2, $3, 'plan', 'pro', 1, $4)`, pgtest.NewUUID(t), website, event, at)
+		exec(`INSERT INTO revenue (revenue_id, website_id, session_id, event_id, event_name, currency, revenue, created_at)
+			VALUES ($1, $2, $3, $4, 'paid', 'USD', 1, $5)`, pgtest.NewUUID(t), website, session, event, at)
+	}
+	q, err := newEraseQuery("/profile/maria")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r eraseResult
+	if err := eraseSessions(ctx, db, []string{website}, q, true, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Sessions != 1 || r.Events != 1 || r.Stored != 2 {
+		t.Errorf("erased = %+v; want 1 of 2 sessions with 1 event", r)
+	}
+	for _, table := range tables {
+		var n int
+		if err := db.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE website_id = $1", website).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("%s: %d rows left, want the other visitor's", table, n)
+		}
+	}
+}

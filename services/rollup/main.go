@@ -17,6 +17,9 @@
 //
 // rollup -check-web compares the aggregates with the raw events still in Umami
 // and exits with 1 if any day differs.
+//
+// rollup -erase-visitor -slug <project> [-yes] erases the visits that contain a
+// value read from stdin (erase.go); operator.sh erase-visitor calls it.
 package main
 
 import (
@@ -99,6 +102,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 func main() {
 	healthcheck := flag.Bool("healthcheck", false, "queries the local /healthz and exits (for the container healthcheck)")
 	check := flag.Bool("check-web", false, "compares the web aggregates with the raw events still in Umami and exits")
+	erase := flag.Bool("erase-visitor", false, "finds the visits of a project that contain a value read from stdin; erases them with -yes")
+	slug := flag.String("slug", "", "project of -erase-visitor")
+	yes := flag.Bool("yes", false, "makes -erase-visitor erase instead of only showing")
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -107,6 +113,9 @@ func main() {
 	}
 	if *check {
 		os.Exit(runCheckWeb(log))
+	}
+	if *erase {
+		os.Exit(runEraseVisitor(*slug, *yes, os.Stdin, os.Stdout))
 	}
 	if err := run(log); err != nil {
 		log.Error("rollup stopped", "err", err)

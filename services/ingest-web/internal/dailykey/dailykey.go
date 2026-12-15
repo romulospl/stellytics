@@ -16,6 +16,7 @@
 package dailykey
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -41,20 +42,50 @@ type Keys struct {
 // New returns Keys that follow the system clock.
 func New() *Keys { return &Keys{now: time.Now} }
 
+// maxWait caps how long Run sleeps, so that a clock change or a suspended host
+// delays the rotation by at most this much.
+const maxWait = time.Minute
+
+// Run replaces the key at each UTC midnight, until ctx ends. Without it the
+// key of a day would stay in memory until the first event of the next one,
+// which on a quiet instance can take hours.
+func (k *Keys) Run(ctx context.Context) {
+	for {
+		k.mu.Lock()
+		k.rotate()
+		now := k.now().UTC()
+		k.mu.Unlock()
+		midnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(min(midnight.Sub(now), maxWait)):
+		}
+	}
+}
+
+// rotate wipes the key and draws a new one if the UTC day has changed. The
+// caller holds mu.
+func (k *Keys) rotate() {
+	day := k.now().UTC().Format(time.DateOnly)
+	if day == k.day {
+		return
+	}
+	clear(k.key)
+	k.key = make([]byte, 32)
+	// crypto/rand.Read never returns an error: it aborts the program if the
+	// system has no entropy.
+	_, _ = rand.Read(k.key)
+	k.day = day
+}
+
 // Token returns the visitor token of the current UTC day: the same site,
 // truncated IP and User-Agent give the same token until the day ends, and an
 // unrelated one after that.
 func (k *Keys) Token(site string, truncatedIP netip.Addr, userAgent string) string {
 	k.mu.Lock()
-	day := k.now().UTC().Format(time.DateOnly)
-	if day != k.day {
-		clear(k.key)
-		k.key = make([]byte, 32)
-		// crypto/rand.Read never returns an error: it aborts the program if
-		// the system has no entropy.
-		_, _ = rand.Read(k.key)
-		k.day = day
-	}
+	k.rotate()
+	day := k.day
 	m := hmac.New(sha256.New, k.key)
 	k.mu.Unlock()
 

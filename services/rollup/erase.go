@@ -182,20 +182,112 @@ func eraseSessions(ctx context.Context, umami *pgxpool.Pool, websites []string, 
 		if err != nil || !apply || r.Sessions == 0 {
 			return err
 		}
-		// Same tables as pruneUmami: the gateway fills no other with a session.
-		for _, sql := range []string{
-			`DELETE FROM event_data d USING website_event e, erase_session x
-				WHERE d.website_event_id = e.event_id AND e.session_id = x.session_id AND e.website_id = x.website_id`,
-			"DELETE FROM revenue r USING erase_session x WHERE r.session_id = x.session_id AND r.website_id = x.website_id",
-			"DELETE FROM website_event e USING erase_session x WHERE e.session_id = x.session_id AND e.website_id = x.website_id",
-			"DELETE FROM session s USING erase_session x WHERE s.session_id = x.session_id AND s.website_id = x.website_id",
-		} {
-			if _, err := tx.Exec(ctx, sql); err != nil {
+		return deleteErasedSessions(ctx, tx)
+	})
+}
+
+// deleteErasedSessions deletes the sessions listed in the temporary table
+// erase_session, with everything they hold. Same tables as pruneUmami: the
+// gateway fills no other with a session.
+func deleteErasedSessions(ctx context.Context, tx pgx.Tx) error {
+	for _, sql := range []string{
+		`DELETE FROM event_data d USING website_event e, erase_session x
+			WHERE d.website_event_id = e.event_id AND e.session_id = x.session_id AND e.website_id = x.website_id`,
+		"DELETE FROM revenue r USING erase_session x WHERE r.session_id = x.session_id AND r.website_id = x.website_id",
+		"DELETE FROM website_event e USING erase_session x WHERE e.session_id = x.session_id AND e.website_id = x.website_id",
+		"DELETE FROM session s USING erase_session x WHERE s.session_id = x.session_id AND s.website_id = x.website_id",
+	} {
+		if _, err := tx.Exec(ctx, sql); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// eraseQueuedSessions erases, in the umami database, the sessions the requests
+// name, and tells how much went per website.
+func eraseQueuedSessions(ctx context.Context, umami *pgxpool.Pool, queue []erasureRequest) (erased []erasedSite, err error) {
+	err = pgx.BeginFunc(ctx, umami, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE erase_request (website_id uuid, token text, day date) ON COMMIT DROP;
+			CREATE TEMP TABLE erase_session (session_id uuid, website_id uuid) ON COMMIT DROP`); err != nil {
+			return err
+		}
+		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"erase_request"}, []string{"website_id", "token", "day"},
+			pgx.CopyFromSlice(len(queue), func(i int) ([]any, error) {
+				return []any{queue[i].Website, queue[i].Token, queue[i].Day}, nil
+			})); err != nil {
+			return err
+		}
+		// The site and the day narrow the search by the index; the token alone
+		// names the visitor.
+		if _, err := tx.Exec(ctx, `INSERT INTO erase_session
+			SELECT DISTINCT s.session_id, s.website_id FROM session s JOIN erase_request r
+			  ON s.website_id = r.website_id AND s.created_at >= r.day::timestamp AT TIME ZONE 'UTC' AND s.distinct_id = r.token`); err != nil {
+			return err
+		}
+		if erased, err = collect[erasedSite](ctx, tx, `SELECT x.website_id::text, count(DISTINCT x.session_id), count(e.event_id)
+			FROM erase_session x LEFT JOIN website_event e ON e.session_id = x.session_id AND e.website_id = x.website_id
+			GROUP BY 1`); err != nil {
+			return err
+		}
+		return deleteErasedSessions(ctx, tx)
+	})
+	return erased, err
+}
+
+// Erasure asked by the visitor from the script (decision 0021). The gateway
+// queues a request with the site and the visitor token of the day, the value
+// Umami stores in session.distinct_id until the day ends (decision 0018).
+
+type erasureRequest struct {
+	Website, Token string
+	Day            time.Time
+}
+
+type erasedSite struct {
+	Website          string
+	Sessions, Events int64
+}
+
+// eraseRequested empties the queue and erases the sessions the requests name.
+// It runs before the compaction, so that an erased visit of today is in no
+// count, and before the trimming that blanks the tokens of past days: a request
+// made just before midnight still finds its sessions on the next run. A request
+// that finds nothing (asked twice, or its day already trimmed) is just dropped.
+//
+// The requests leave the queue in the same transaction that records the result:
+// if erasing fails they stay for the next run, and repeating is harmless. The
+// caller then keeps the tokens of past days (trimUmamiSessions), so the next
+// run still finds the sessions.
+//
+// The two databases cannot commit together. If the sessions are erased and
+// this transaction then fails, the next run finds nothing left to erase and
+// records nothing: the erasure happened, without its audit row.
+func eraseRequested(ctx context.Context, pool, umami *pgxpool.Pool) (requests int, sessions int64, err error) {
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		queue, err := collect[erasureRequest](ctx, tx,
+			"DELETE FROM visitor_erasure_request RETURNING umami_website_id::text, token, day")
+		if err != nil || len(queue) == 0 {
+			return err
+		}
+		requests = len(queue)
+		erased, err := eraseQueuedSessions(ctx, umami, queue)
+		if err != nil {
+			return fmt.Errorf("umami: %w", err)
+		}
+		// One record per site and run, with counts only.
+		for _, e := range erased {
+			sessions += e.Sessions
+			if _, err := tx.Exec(ctx, `INSERT INTO audit_log (at, actor_user_id, action, tenant_id, details)
+				SELECT clock_timestamp(), NULL, 'visitor.erased', s.tenant_id,
+					jsonb_build_object('sessions', $2::bigint, 'events', $3::bigint, 'by', 'visitor')
+				FROM site s WHERE s.umami_website_id = $1::uuid`, e.Website, e.Sessions, e.Events); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	return requests, sessions, err
 }
 
 // runEraseVisitor is the -erase-visitor command. The value comes from stdin,

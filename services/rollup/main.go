@@ -13,7 +13,9 @@
 // (default 7), never those of a day not yet compacted. Umami 3.4.1 has no
 // retention setting of its own; this job does the pruning. It also blanks
 // what the sessions store beyond the RFP's metrics: region, city, screen,
-// language and, once its day ends, the visitor token (decision 0018).
+// language and, once its day ends, the visitor token (decision 0018). Before
+// all that, it erases the visits whose visitor asked for it from the script
+// (erase.go, decision 0021).
 //
 // rollup -check-web compares the aggregates with the raw events still in Umami
 // and exits with 1 if any day differs.
@@ -170,12 +172,16 @@ func pruneUmami(ctx context.Context, pool *pgxpool.Pool, before time.Time) (even
 // conflict do nothing) and never reads them back to accept an event, so
 // blanking them does not change how later events are grouped. It returns the
 // sessions changed; a second run changes nothing.
-func trimUmamiSessions(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+//
+// With keepTokens the tokens of past days stay for now: a visitor's erasure
+// request (erase.go) finds its sessions by them, so they must outlive a run in
+// which those requests could not be honoured.
+func trimUmamiSessions(ctx context.Context, pool *pgxpool.Pool, keepTokens bool) (int64, error) {
 	tag, err := pool.Exec(ctx, `UPDATE session SET
 			region = NULL, city = NULL, screen = NULL, language = NULL,
-			distinct_id = CASE WHEN created_at < date_trunc('day', now(), 'UTC') THEN NULL ELSE distinct_id END
+			distinct_id = CASE WHEN NOT $1 AND created_at < date_trunc('day', now(), 'UTC') THEN NULL ELSE distinct_id END
 		WHERE region IS NOT NULL OR city IS NOT NULL OR screen IS NOT NULL OR language IS NOT NULL
-		   OR (distinct_id IS NOT NULL AND created_at < date_trunc('day', now(), 'UTC'))`)
+		   OR (NOT $1 AND distinct_id IS NOT NULL AND created_at < date_trunc('day', now(), 'UTC'))`, keepTokens)
 	if err != nil {
 		return 0, fmt.Errorf("session: %w", err)
 	}
@@ -239,11 +245,22 @@ func run(log *slog.Logger) error {
 			// A web failure also counts as a failed run, so /healthz turns red if
 			// it lasts: meanwhile raw events stay longer than the retention says.
 			webCtx, webCancel := context.WithTimeout(ctx, cfg.Interval)
-			if err = maintainWeb(webCtx, log, pool, umamiPool, cfg.UmamiRetentionDays, time.Now()); err != nil {
+			// Visitors' own erasure requests first: before the day is counted
+			// and before the tokens of past days are blanked (erase.go). If
+			// they fail, those tokens are kept until a run honours them; the
+			// compaction and the retention go on, so the day may be counted
+			// with a visit that is erased later.
+			requests, sessions, eraseErr := eraseRequested(webCtx, pool, umamiPool)
+			if eraseErr != nil {
+				eraseErr = fmt.Errorf("visitor erasure requests: %w", eraseErr)
+			} else if requests > 0 {
+				log.Info("visitor erasure requests processed", "requests", requests, "sessions", sessions)
+			}
+			if err = errors.Join(eraseErr, maintainWeb(webCtx, log, pool, umamiPool, cfg.UmamiRetentionDays, time.Now())); err != nil {
 				log.Error("web run failed", "err", err)
 			}
 			webFailed = err != nil
-			trimmed, trimErr := trimUmamiSessions(webCtx, umamiPool)
+			trimmed, trimErr := trimUmamiSessions(webCtx, umamiPool, eraseErr != nil)
 			webCancel()
 			if trimErr != nil {
 				log.Error("Umami session trimming failed", "err", trimErr)

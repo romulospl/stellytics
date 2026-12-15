@@ -245,3 +245,132 @@ func TestRunEraseVisitor(t *testing.T) {
 		t.Errorf("second run: %d, %s", code, out)
 	}
 }
+
+// Erasure asked by the visitor from the script (decision 0021).
+
+func (f *fixture) tokenSession(website string, at time.Time, token string, events int) string {
+	f.t.Helper()
+	session := f.session(website, at, "BR", "laptop", "chrome")
+	f.exec(f.umami, "UPDATE session SET distinct_id = $1 WHERE session_id = $2", token, session)
+	for range events {
+		event := f.event(website, session, pgtest.NewUUID(f.t), at, 1, "", "")
+		f.exec(f.umami, "INSERT INTO event_data (website_id, website_event_id, data_key, string_value, created_at) VALUES ($1, $2, 'k', 'v', $3)", website, event, at)
+	}
+	f.exec(f.umami, "INSERT INTO revenue (website_id, session_id, created_at) VALUES ($1, $2, $3)", website, session, at)
+	return session
+}
+
+func (f *fixture) request(website, token string, day time.Time) {
+	f.t.Helper()
+	f.exec(f.pool, "INSERT INTO visitor_erasure_request (umami_website_id, token, day) VALUES ($1, $2, $3)", website, token, day)
+}
+
+func (f *fixture) sessionExists(session string) bool {
+	f.t.Helper()
+	return f.umamiCount("SELECT count(*) FROM session WHERE session_id = $1", session) == 1
+}
+
+func TestEraseRequested(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	now := time.Now().UTC()
+	today := utcDay(now)
+
+	asked := f.tokenSession(f.website, now, "token-asked", 2)
+	other := f.tokenSession(f.website, now, "token-other", 1)
+	// The same token on another site is another visitor: the key mixes the site in.
+	foreign := f.tokenSession(f.unknown, now, "token-asked", 1)
+	f.request(f.website, "token-asked", today)
+	f.request(f.website, "token-nobody", today)
+	f.request(pgtest.NewUUID(t), "token-asked", today) // a site erased meanwhile
+
+	requests, sessions, err := eraseRequested(ctx, f.pool, f.umami)
+	if err != nil || requests != 3 || sessions != 1 {
+		t.Fatalf("eraseRequested = %d requests, %d sessions, %v; want 3, 1 and no error", requests, sessions, err)
+	}
+	if f.sessionExists(asked) || !f.sessionExists(other) || !f.sessionExists(foreign) {
+		t.Errorf("sessions left: asked %v, other %v, foreign %v; want only the asked one gone",
+			f.sessionExists(asked), f.sessionExists(other), f.sessionExists(foreign))
+	}
+	for table, want := range map[string]int64{"website_event": 2, "event_data": 2, "revenue": 2} {
+		if n := f.umamiCount("SELECT count(*) FROM " + table); n != want {
+			t.Errorf("%s: %d rows left, want %d (the other visitor and the other site)", table, n, want)
+		}
+	}
+	if n := f.count("SELECT count(*) FROM visitor_erasure_request"); n != 0 {
+		t.Errorf("%d requests left in the queue", n)
+	}
+	// One record for the project, with counts and nothing of the visitor.
+	if n := f.count(`SELECT count(*) FROM audit_log WHERE tenant_id = $1 AND action = 'visitor.erased' AND actor_user_id IS NULL
+		AND details = '{"sessions": 1, "events": 2, "by": "visitor"}'`, f.tenant); n != 1 {
+		t.Errorf("audit records = %d, want 1 with the counts only", n)
+	}
+
+	// Asked again, or with nothing queued: nothing erased and nothing recorded.
+	f.request(f.website, "token-asked", today)
+	if requests, sessions, err := eraseRequested(ctx, f.pool, f.umami); err != nil || requests != 1 || sessions != 0 {
+		t.Errorf("second run = %d requests, %d sessions, %v; want 1, 0", requests, sessions, err)
+	}
+	if requests, _, err := eraseRequested(ctx, f.pool, f.umami); err != nil || requests != 0 {
+		t.Errorf("empty queue = %d requests, %v", requests, err)
+	}
+	if n := f.count("SELECT count(*) FROM audit_log"); n != 1 {
+		t.Errorf("audit records = %d, want still 1", n)
+	}
+}
+
+// A request made just before midnight is still honoured by the first run of
+// the next day, because it runs before the tokens of past days are blanked.
+func TestEraseRequestedAcrossMidnight(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	yesterday := utcDay(time.Now()).Add(-10 * time.Minute)
+	inTime := f.tokenSession(f.website, yesterday, "token-in-time", 1)
+	late := f.tokenSession(f.website, yesterday, "token-late", 1)
+
+	f.request(f.website, "token-in-time", utcDay(yesterday))
+	if _, sessions, err := eraseRequested(ctx, f.pool, f.umami); err != nil || sessions != 1 || f.sessionExists(inTime) {
+		t.Fatalf("request of yesterday, first run of today: %d sessions, %v; want it erased", sessions, err)
+	}
+	// Once trimmed, a past day has no token left to find anyone by.
+	// A run whose requests failed keeps the tokens, and the next one still finds the session.
+	if _, err := trimUmamiSessions(ctx, f.umami, true); err != nil {
+		t.Fatal(err)
+	}
+	kept := f.tokenSession(f.website, yesterday, "token-kept", 1)
+	f.request(f.website, "token-kept", utcDay(yesterday))
+	if _, err := trimUmamiSessions(ctx, f.umami, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, sessions, err := eraseRequested(ctx, f.pool, f.umami); err != nil || sessions != 1 || f.sessionExists(kept) {
+		t.Fatalf("request after a run that kept the tokens: %d sessions, %v; want it erased", sessions, err)
+	}
+	if _, err := trimUmamiSessions(ctx, f.umami, false); err != nil {
+		t.Fatal(err)
+	}
+	f.request(f.website, "token-late", utcDay(yesterday))
+	if requests, sessions, err := eraseRequested(ctx, f.pool, f.umami); err != nil || requests != 1 || sessions != 0 || !f.sessionExists(late) {
+		t.Errorf("request after the trimming: %d requests, %d sessions, %v; want it dropped and nothing erased", requests, sessions, err)
+	}
+}
+
+// If erasing fails, the requests stay for the next run.
+func TestEraseRequestedKeepsTheQueueOnFailure(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	now := time.Now().UTC()
+	asked := f.tokenSession(f.website, now, "token-asked", 1)
+	f.request(f.website, "token-asked", utcDay(now))
+
+	f.exec(f.umami, "ALTER TABLE revenue RENAME TO hidden")
+	if _, _, err := eraseRequested(ctx, f.pool, f.umami); err == nil {
+		t.Fatal("a failure in Umami should return an error")
+	}
+	if n := f.count("SELECT count(*) FROM visitor_erasure_request"); n != 1 || !f.sessionExists(asked) {
+		t.Fatalf("after the failure: %d requests, session there %v; want both untouched", n, f.sessionExists(asked))
+	}
+	f.exec(f.umami, "ALTER TABLE hidden RENAME TO revenue")
+	if _, sessions, err := eraseRequested(ctx, f.pool, f.umami); err != nil || sessions != 1 || f.sessionExists(asked) {
+		t.Errorf("next run: %d sessions, %v; want it erased", sessions, err)
+	}
+}

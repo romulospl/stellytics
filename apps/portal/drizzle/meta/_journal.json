@@ -92,6 +92,13 @@
       "when": 1797338085026,
       "tag": "0012_web_aggregates",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797351911000,
+      "tag": "0013_keep_aggregates",
+      "breakpoints": true
     }
   ]
 }

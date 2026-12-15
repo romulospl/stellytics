@@ -120,18 +120,18 @@ describe("retention", () => {
       );
     }
 
-    // 1m lives 35 days after the end of the month; 1h and 1d, 25 months.
+    // 1m lives 35 days after the end of the month; 1h and 1d never expire.
     const at = (when: string) => sql<{ name: string }[]>`SELECT api_metric_drop_partitions(${when}) AS name`;
     expect((await at("2000-03-06T23:00:00Z")).map((r) => r.name)).not.toContain("api_metric_1m_p200001");
     expect((await at("2000-03-07T00:00:00Z")).map((r) => r.name)).toEqual(["api_metric_1m_p200001"]);
-    expect(await at("2002-02-28T00:00:00Z")).toEqual([]);
-    expect((await at("2002-03-01T00:00:00Z")).map((r) => r.name).sort()).toEqual([
-      "api_metric_1d_p200001",
-      "api_metric_1h_p200001",
-    ]);
+    expect(await at("2026-01-01T00:00:00Z")).toEqual([]);
 
+    expect(await sql`SELECT to_regclass('api_metric_1m_p200001') AS r`).toEqual([{ r: null }]);
+    for (const t of ["api_metric_1h", "api_metric_1d"]) {
+      expect(await sql.unsafe(`SELECT route FROM ${t}_p200001`)).toEqual([{ route: "/old" }]);
+      await sql.unsafe(`DROP TABLE ${t}_p200001`);
+    }
     for (const t of tables) {
-      expect(await sql`SELECT to_regclass(${t + "_p200001"}) AS r`).toEqual([{ r: null }]);
       expect(await sql`SELECT to_regclass(${t + "_default"})::text AS r`).toEqual([{ r: `${t}_default` }]);
     }
     // With today's clock, nothing from the current month or the following ones disappears.

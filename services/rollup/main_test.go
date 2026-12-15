@@ -176,7 +176,8 @@ func TestPruneUmami(t *testing.T) {
 	// Only what the pruning touches in the Umami 3.4.1 schema (keys on
 	// website_id/event_id omitted; the real schema has no foreign keys).
 	_, err = pool.Exec(ctx, `CREATE TABLE session (session_id uuid primary key, created_at timestamptz not null,
-			country char(2), region varchar(20), city varchar(50));
+			device varchar(20), screen varchar(11), language varchar(35),
+			country char(2), region varchar(20), city varchar(50), distinct_id varchar(50));
 		CREATE TABLE website_event (event_id uuid primary key, session_id uuid not null,
 			created_at timestamptz not null default CURRENT_TIMESTAMP)`)
 	if err != nil {
@@ -228,23 +229,39 @@ func TestPruneUmami(t *testing.T) {
 		t.Fatalf("second run: %d events, %d sessions, %v; expected nothing", events, sessions, err)
 	}
 
-	// Location: region and city go, the country stays (RFP 3.2).
-	if _, err := pool.Exec(ctx, `UPDATE session SET country = 'BR', region = 'BR-PE', city = 'Recife' WHERE session_id = $1`, recentSession); err != nil {
+	// Trimming (decision 0018): region, city, screen and language go at once;
+	// the visitor token goes once its UTC day has ended; the rest stays.
+	todaySession := pgtest.NewUUID(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO session (session_id, created_at) VALUES ($1, now())`, todaySession); err != nil {
 		t.Fatal(err)
 	}
-	cleared, err := clearUmamiLocation(ctx, pool)
-	if err != nil || cleared != 1 {
-		t.Fatalf("clearUmamiLocation: %d sessions, %v; expected 1", cleared, err)
-	}
-	var country string
-	var region, city *string
-	if err := pool.QueryRow(ctx, "SELECT country, region, city FROM session WHERE session_id = $1", recentSession).Scan(&country, &region, &city); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE session SET country = 'BR', device = 'laptop', region = 'BR-PE', city = 'Recife',
+		screen = '1920x1080', language = 'pt-BR', distinct_id = 'token-of-the-day'
+		WHERE session_id IN ($1, $2)`, recentSession, todaySession); err != nil {
 		t.Fatal(err)
 	}
-	if country != "BR" || region != nil || city != nil {
-		t.Errorf("after clearing: country=%q region=%v city=%v", country, region, city)
+	trimmed, err := trimUmamiSessions(ctx, pool)
+	if err != nil || trimmed != 2 {
+		t.Fatalf("trimUmamiSessions: %d sessions, %v; expected 2", trimmed, err)
 	}
-	if cleared, err = clearUmamiLocation(ctx, pool); err != nil || cleared != 0 {
-		t.Fatalf("second clearing: %d sessions, %v; expected nothing", cleared, err)
+	for id, wantToken := range map[string]bool{recentSession: false, todaySession: true} {
+		var country, device string
+		var region, city, screen, language, token *string
+		if err := pool.QueryRow(ctx, `SELECT country, device, region, city, screen, language, distinct_id
+			FROM session WHERE session_id = $1`, id).Scan(&country, &device, &region, &city, &screen, &language, &token); err != nil {
+			t.Fatal(err)
+		}
+		if country != "BR" || device != "laptop" {
+			t.Errorf("country and device must stay: %q, %q", country, device)
+		}
+		if region != nil || city != nil || screen != nil || language != nil {
+			t.Errorf("region, city, screen and language must be blank: %v %v %v %v", region, city, screen, language)
+		}
+		if (token != nil) != wantToken {
+			t.Errorf("token kept = %v, want %v (it stays only during its UTC day)", token != nil, wantToken)
+		}
+	}
+	if trimmed, err = trimUmamiSessions(ctx, pool); err != nil || trimmed != 0 {
+		t.Fatalf("second trimming: %d sessions, %v; expected nothing", trimmed, err)
 	}
 }

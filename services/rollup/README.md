@@ -1,6 +1,6 @@
 # rollup
 
-Rollup and retention job for the API metrics (#34, E5 spec, section 5). All the logic lives in SQL functions of the migration `apps/portal/drizzle/0005_api_metric_rollup.sql`; this process only schedules the call. With `UMAMI_DATABASE_URL` set, the same run applies the retention of the web events in the `umami` database and blanks the region and city of its sessions, keeping the country ([`docs/umami.md`](../../docs/umami.md)).
+Rollup and retention job for the API metrics (#34, E5 spec, section 5). All the logic lives in SQL functions of the migration `apps/portal/drizzle/0005_api_metric_rollup.sql`; this process only schedules the call. With `UMAMI_DATABASE_URL` set, the same run applies the retention of the web events in the `umami` database and trims its sessions to browser, system, device class and country (region, city, screen, language and past visitor tokens are blanked) ([`docs/umami.md`](../../docs/umami.md)).
 
 Every `ROLLUP_INTERVAL` it runs, as `stellytics` (owner of the tables), `api_metric_maintain(ROLLUP_LOOKBACK)`, which:
 

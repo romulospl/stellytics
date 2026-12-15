@@ -11,8 +11,8 @@
 // web events in the umami database (#154): it deletes events and sessions
 // older than UMAMI_RETENTION_DAYS (default 183, about six months). Umami
 // 3.4.1 has no retention setting of its own; this job does the pruning. It
-// also blanks the region and the city of the sessions, keeping only the
-// country (RFP 3.2).
+// also blanks what the sessions store beyond the RFP's metrics: region, city,
+// screen, language and, once its day ends, the visitor token (decision 0018).
 package main
 
 import (
@@ -130,13 +130,26 @@ func pruneUmami(ctx context.Context, pool *pgxpool.Pool, days int) (events, sess
 	return events, tag.RowsAffected(), nil
 }
 
-// clearUmamiLocation blanks the region and the city that Umami 3.4.1 stores in
-// each session (it geolocates the truncated IP down to the city). RFP 3.2 asks
-// for geography at country level only, and the portal reads only `country`, so
-// the finer location is dropped on every run. It returns the sessions changed.
-func clearUmamiLocation(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
-	tag, err := pool.Exec(ctx, `UPDATE session SET region = NULL, city = NULL
-		WHERE region IS NOT NULL OR city IS NOT NULL`)
+// trimUmamiSessions blanks what Umami 3.4.1 stores in each session beyond what
+// the RFP's metrics need (decision 0018; RFP 3.2 asks for country-level
+// geography and device and browser breakdowns):
+//
+//   - region and city: Umami geolocates the truncated IP down to the city;
+//   - screen and language: read by no dashboard (the device class is its own
+//     column, filled when the session is created);
+//   - distinct_id: the gateway's visitor token of the day. It is kept while its
+//     UTC day lasts and blanked afterwards, when it no longer means anything.
+//
+// Umami only writes these columns when it creates the session (insert ... on
+// conflict do nothing) and never reads them back to accept an event, so
+// blanking them does not change how later events are grouped. It returns the
+// sessions changed; a second run changes nothing.
+func trimUmamiSessions(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	tag, err := pool.Exec(ctx, `UPDATE session SET
+			region = NULL, city = NULL, screen = NULL, language = NULL,
+			distinct_id = CASE WHEN created_at < date_trunc('day', now(), 'UTC') THEN NULL ELSE distinct_id END
+		WHERE region IS NOT NULL OR city IS NOT NULL OR screen IS NOT NULL OR language IS NOT NULL
+		   OR (distinct_id IS NOT NULL AND created_at < date_trunc('day', now(), 'UTC'))`)
 	if err != nil {
 		return 0, fmt.Errorf("session: %w", err)
 	}
@@ -205,12 +218,12 @@ func run(log *slog.Logger) error {
 					log.Info("Umami retention finished", "events", events, "sessions", sessions)
 				}
 				locCtx, locCancel := context.WithTimeout(ctx, cfg.Interval)
-				cleared, locErr := clearUmamiLocation(locCtx, umamiPool)
+				cleared, locErr := trimUmamiSessions(locCtx, umamiPool)
 				locCancel()
 				if locErr != nil {
-					log.Error("Umami location clearing failed", "err", locErr)
+					log.Error("Umami session trimming failed", "err", locErr)
 				} else if cleared > 0 {
-					log.Info("Umami location cleared", "sessions", cleared)
+					log.Info("Umami sessions trimmed", "sessions", cleared)
 				}
 			}
 		}

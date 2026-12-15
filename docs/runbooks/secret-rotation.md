@@ -50,4 +50,8 @@ Step 3 ("Check production") of `docs/deploy.md` (curls from outside and `docker 
 
 ## Not tested
 
+**`UMAMI_APP_SECRET` and the API key, from the Umami 3.4.1 source (not observed on a running instance):** the API key is checked by comparing `hash(key)` with the database (`hashApiKey` in `src/lib/api-key.ts`), without the secret, so the key should keep working after the change; what ends are the interface logins, whose tokens are signed with the secret. Since [decision 0018](../decisions.md#0018-daily-random-key-for-the-umami-session-id) the session ID also depends on the gateway's daily key, so returning visitors count again only for the day of the change, not until the month ends.
+
+**One-time change at the cut-over of decision 0018:** change `UMAMI_APP_SECRET` together with the deploy that brings the daily key, and destroy the old value, including copies of `.env.production`. Without the old secret, the session IDs stored before the change can no longer be recomputed from an IP and a User-Agent.
+
 No change has been made in production. The "Rotating a secret" section of `docs/deploy.md` was written from the infra files, not run; the behaviour of `UMAMI_API_KEY` after changing `UMAMI_APP_SECRET` was not observed either.

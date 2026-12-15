@@ -175,7 +175,8 @@ func TestPruneUmami(t *testing.T) {
 	defer pool.Close()
 	// Only what the pruning touches in the Umami 3.4.1 schema (keys on
 	// website_id/event_id omitted; the real schema has no foreign keys).
-	_, err = pool.Exec(ctx, `CREATE TABLE session (session_id uuid primary key, created_at timestamptz not null);
+	_, err = pool.Exec(ctx, `CREATE TABLE session (session_id uuid primary key, created_at timestamptz not null,
+			country char(2), region varchar(20), city varchar(50));
 		CREATE TABLE website_event (event_id uuid primary key, session_id uuid not null,
 			created_at timestamptz not null default CURRENT_TIMESTAMP)`)
 	if err != nil {
@@ -225,5 +226,25 @@ func TestPruneUmami(t *testing.T) {
 	// Idempotent: a second run deletes nothing.
 	if events, sessions, err = pruneUmami(ctx, pool, defaultUmamiRetentionDays); err != nil || events != 0 || sessions != 0 {
 		t.Fatalf("second run: %d events, %d sessions, %v; expected nothing", events, sessions, err)
+	}
+
+	// Location: region and city go, the country stays (RFP 3.2).
+	if _, err := pool.Exec(ctx, `UPDATE session SET country = 'BR', region = 'BR-PE', city = 'Recife' WHERE session_id = $1`, recentSession); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := clearUmamiLocation(ctx, pool)
+	if err != nil || cleared != 1 {
+		t.Fatalf("clearUmamiLocation: %d sessions, %v; expected 1", cleared, err)
+	}
+	var country string
+	var region, city *string
+	if err := pool.QueryRow(ctx, "SELECT country, region, city FROM session WHERE session_id = $1", recentSession).Scan(&country, &region, &city); err != nil {
+		t.Fatal(err)
+	}
+	if country != "BR" || region != nil || city != nil {
+		t.Errorf("after clearing: country=%q region=%v city=%v", country, region, city)
+	}
+	if cleared, err = clearUmamiLocation(ctx, pool); err != nil || cleared != 0 {
+		t.Fatalf("second clearing: %d sessions, %v; expected nothing", cleared, err)
 	}
 }

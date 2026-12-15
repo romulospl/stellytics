@@ -4,7 +4,8 @@
 // The relayed payload is rebuilt with only the allowed fields. Fields that
 // Umami would accept from the client and that would change the session identity
 // or the origin of the event (id, ip, userAgent, timestamp, data, browser,
-// os...) are dropped here.
+// os...) are dropped here. The only `id` Umami receives is the visitor token
+// the gateway itself makes (WithVisitorToken).
 package relay
 
 import (
@@ -195,6 +196,19 @@ type Client struct {
 	heartbeatURL string
 	ipHeader     string
 	http         *http.Client
+	// token makes the value sent in the payload's `id` (see WithVisitorToken);
+	// nil sends none.
+	token func(site string, truncatedIP netip.Addr, userAgent string) string
+}
+
+// WithVisitorToken makes Send fill the payload's `id` with token(site,
+// truncated IP, User-Agent). Umami mixes that field into the session ID (as
+// distinct_id), so a token keyed with a random daily key (package dailykey)
+// keeps a past session ID from being recomputed later. The client's own `id`
+// is never relayed: Decode drops it.
+func (c *Client) WithVisitorToken(token func(site string, truncatedIP netip.Addr, userAgent string) string) *Client {
+	c.token = token
+	return c
 }
 
 // NewClient points to base/api/send and sends the truncated IP in ipHeader.
@@ -235,10 +249,18 @@ func (e *UpstreamError) Error() string {
 // Send relays ev with the original User-Agent and the already truncated IP. No
 // other client header is relayed.
 func (c *Client) Send(ctx context.Context, ev Event, userAgent string, truncatedIP netip.Addr) error {
+	type sent struct {
+		Payload
+		ID string `json:"id,omitempty"`
+	}
+	out := sent{Payload: ev.Payload}
+	if c.token != nil {
+		out.ID = c.token(ev.Payload.Website, truncatedIP, userAgent)
+	}
 	body, err := json.Marshal(struct {
-		Type    string  `json:"type"`
-		Payload Payload `json:"payload"`
-	}{ev.Type, ev.Payload})
+		Type    string `json:"type"`
+		Payload sent   `json:"payload"`
+	}{ev.Type, out})
 	if err != nil {
 		return err
 	}

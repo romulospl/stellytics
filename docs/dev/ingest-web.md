@@ -4,7 +4,7 @@ Routes, responses and variables are documented in the folder's `README.md`. Anti
 
 - `main.go` only builds the configuration and the server; routes in `handler.go`; packages in `internal/` (`config`, `clientip`, `limit`, `site`, `relay`, `proof`, `fingerprint`, `dailykey`).
 - Routes: `POST /e` (JSON with `Content-Type` `text/plain` or `application/json`, open CORS, no cookies), `GET /c` (JS proof challenge), `GET /s/` (files from `SCRIPT_DIR`, one-year immutable cache) and `GET /healthz` (503 when Postgres or Umami does not respond; cached 5 s).
-- Order in `POST /e`: JS proof, `ingest_site`, fingerprints, relay.
+- Order in `POST /e`: rate limit, Global Privacy Control (`Sec-GPC: 1` is dropped with `204`), JS proof, `ingest_site`, fingerprints, relay.
 
 ## Layers
 

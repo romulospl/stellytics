@@ -27,7 +27,7 @@ Visitor events are pseudonymised at collection: the session ID depends on a rand
 
 ## What you control
 
-This page describes script v1.7.0. Older versions also send `utm_*` parameters, the referrer's path and the browser language, and have no opt-out.
+This page describes script v1.7.0. Older versions also send `utm_*` parameters, the referrer's path and the browser language, and have no opt-out. Global Privacy Control is honoured for every version.
 
 - Paths, routes and custom event properties are defined by your project. Keep personal data out of them.
 - The script uses no cookies, but some countries still ask for consent or an opt-out. [Where opt-in is needed](../privacy.md#8-jurisdictions-where-opt-in-is-needed) lists them and what your site has to do in each.

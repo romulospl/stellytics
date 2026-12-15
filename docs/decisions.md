@@ -130,7 +130,7 @@ Replaced by [0014](#0014-infra-in-docker-compose). Nginx with Certbot on the hos
 
 ## 0018. Daily random key for the Umami session ID
 
-- The gateway fills the `id` field of every event it relays with a **visitor token**: an HMAC of the site, the UTC day, the truncated IP and the User-Agent, keyed with 32 random bytes that exist only in the gateway's memory and are replaced at each UTC day boundary (`services/ingest-web/internal/dailykey`). Umami 3.4.1, still unpatched, mixes that field into its session ID. An `id` sent by the client is still dropped.
+- The gateway fills the `id` field of every event it relays with a **visitor token**: an HMAC of the site, the UTC day, the truncated IP and the User-Agent, keyed with 32 random bytes that exist only in the gateway's memory and are replaced at each UTC midnight, with or without traffic (`services/ingest-web/internal/dailykey`). Umami 3.4.1, still unpatched, mixes that field into its session ID. An `id` sent by the client is still dropped.
 - Umami runs with `SALT_ROTATION=day`, as a second layer: without the token, sessions would still be split per UTC day. Its salt is the hash of a date, so it does not make the ID unrecoverable by itself.
 - The rollup job trims Umami's `session` table to what the metrics need: it blanks `region`, `city`, `screen` and `language` on every run and the visitor token (`distinct_id`) once its day ends; browser, operating system, device class and country stay.
 - The gateway does not relay the page `title` to Umami: no RFP metric uses it, and it may carry personal data the tenant's page put there.
@@ -149,12 +149,12 @@ Replaced by [0014](#0014-infra-in-docker-compose). Nginx with Certbot on the hos
 
 ## 0020. Visitor choice in the script
 
-- Script v1.7.0 has an opt-out (`window.stellytics.optOut()`), its reverse (`optIn()`) and `allowed()`. With `data-consent` on the tag, nothing is sent before `optIn()`. A browser with Global Privacy Control on is never measured.
+- Script v1.7.0 has an opt-out (`window.stellytics.optOut()`), its reverse (`optIn()`) and `allowed()`. With `data-consent` on the tag, nothing is sent before `optIn()`. A browser with Global Privacy Control on is never measured: the script sends nothing, and the gateway drops any event with the `Sec-GPC: 1` header, which covers the versions before v1.7.0.
 - The choice is stored in `localStorage` as `in` or `out`, and only after the visitor makes it. This is the one exception to "no browser storage"; an identifier is never stored.
 - From v1.7.0 the script sends no query string (`utm_*` included), only the referrer's site and no browser language.
 - **Why:** RFP 3.2 asks for compliance without opt-in and for the list of countries where that is not possible. France, the United Kingdom and Switzerland accept audience measurement without opt-in only if the visitor can refuse; the French criteria also rule out `utm_*` and the referrer's path, and the Spanish list of allowed measures does not include the language ([`privacy.md`](privacy.md), section 8). No metric of the RFP uses what was removed.
 - **Alternative rejected:** leaving the storage of the choice to each site. It keeps the script free of storage, but every project would have to build it.
-- **Consequences:** visitors who refuse, or whose browser sends Global Privacy Control, are missing from the numbers. The choice is per origin and per browser, and is lost when the visitor clears the site's data. Versions before v1.7.0 stay as published, without any of this.
+- **Consequences:** visitors who refuse, or whose browser sends Global Privacy Control, are missing from the numbers. The choice is per origin and per browser, and is lost when the visitor clears the site's data. Versions before v1.7.0 stay as published: a site on them has Global Privacy Control through the gateway, but no opt-out.
 
 ## Adding a decision
 

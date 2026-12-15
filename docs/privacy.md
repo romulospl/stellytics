@@ -141,7 +141,7 @@ Text the site can adapt for step 3:
 
 > We measure visits with stellytics, which sets no cookie and stores no identifier in your browser. Your full IP address is never stored. We cannot tell which visits were yours, because the key that could link them to you exists only in memory and is destroyed at the end of each day (UTC). Individual visit records are deleted after 7 days; after that only totals remain. If you know of a page address or other value on our site that identifies you, send it to us and we will delete the records that contain it. You may also complain to your data protection authority.
 
-**Objection to future measurement** ([article 21](https://gdpr-info.eu/art-21-gdpr/)): since script v1.7.0 the visitor can refuse by themselves. The site puts a button on its privacy page that calls `window.stellytics.optOut()`; from then on that browser sends nothing, on any page of the same origin. A browser with Global Privacy Control on is never measured. The refusal is kept in `localStorage` as the word `out`, with no identifier; it is lost if the visitor clears the site's data or uses another browser.
+**Objection to future measurement** ([article 21](https://gdpr-info.eu/art-21-gdpr/)): since script v1.7.0 the visitor can refuse by themselves. The site puts a button on its privacy page that calls `window.stellytics.optOut()`; from then on that browser sends nothing, on any page of the same origin. A browser with Global Privacy Control on is never measured, whatever the script version: the gateway drops its events. The refusal is kept in `localStorage` as the word `out`, with no identifier; it is lost if the visitor clears the site's data or uses another browser.
 
 ### 7.4 What can be erased today
 
@@ -219,7 +219,7 @@ The CNIL's [self-assessment tool](https://www.cnil.fr/sites/default/files/2025-0
 | No `utm_*` or campaign identifier | The script sends no query string |
 | Referrer limited to the host | Only scheme and host |
 | At most three **kinds** of event: presence on a page, use of a feature (a click, with its label), and time or scroll statistics | Page views are the first kind. Custom events and wallet connections are the second, as long as the site uses them for actions on the page. The third is not collected |
-| Browser and system data minimised | Browser name, operating system, device class; screen size is blanked within minutes |
+| Browser and system data minimised | Browser name, operating system, device class. The screen size is read only to tell a laptop from a desktop (Umami, `src/lib/detect.ts`), for the device breakdown RFP 3.2 asks for, and is blanked within minutes |
 | IP without at least the last octet, after locating at city level at most | Truncated before locating; only the country is kept |
 | An identifier made from the device includes the site and expires | It includes the site and lasts one UTC day (section 7.2) |
 | No session replay, no reach measurement, no raw data pooled between clients | None of them exists |

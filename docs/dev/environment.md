@@ -18,7 +18,9 @@
 
 ## CI
 
-- `.github/workflows/ci.yml`: jobs `typescript`, `go`, `compose`, `infra`, `monitoring` and the aggregator `ci`. A new job must be added to the `needs` of `ci`. `main` has no branch protection by Romulo's decision; if enabled, require only `ci`.
+- `.github/workflows/ci.yml`: jobs `changes`, `typescript`, `go`, `compose`, `infra`, `migration`, `monitoring` and the aggregator `ci`. A new job must be added to the `needs` of `ci`. `main` has no branch protection by Romulo's decision; if enabled, require only `ci`.
+- `changes` runs `scripts/ci/changed-areas.sh` to skip jobs a change cannot affect: a documentation-only change (`docs/`, `*.md`) runs just `typescript`, which tests the guides; `migration` and `monitoring` run only when their inputs change. A change to `ci.yml` or `scripts/ci/` runs everything. When a test starts to depend on another path, add the path to the script.
+- A PR is compared with its base branch; `main` with its last green run, because a new push to `main` cancels the run in progress.
 - Integration tests use the job's Postgres through `DATABASE_URL` (`postgresql://stellytics:stellytics@localhost:5432/stellytics`).
 - Actions are always pinned by SHA with the tag in a comment, and only releases at least 14 days old.
 - Validate workflow changes with `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest`.

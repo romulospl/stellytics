@@ -210,7 +210,7 @@ The portal, the script, the Go services (`ingest-web`, `collector`, `rollup`, `l
 
 ## CI and supply chain
 
-Every PR runs [`ci.yml`](.github/workflows/ci.yml): lint, type checks and tests for TypeScript and Go, the end-to-end tests on the local Compose stack, the full production stack with a local S3 (Caddy routes, backup and restore) and the monitoring stack. The check to require is the `ci` aggregator.
+Every PR runs [`ci.yml`](.github/workflows/ci.yml): lint, type checks and tests for TypeScript and Go, the end-to-end tests on the local Compose stack, the full production stack with a local S3 (Caddy routes, backup and restore), the data migration between operators and the monitoring stack. Jobs that a change cannot affect are skipped ([details](docs/dev/environment.md#ci)). The check to require is the `ci` aggregator.
 
 - **Dependencies locked** by lockfile, and only releases at least 14 days old (enforced by pnpm; a [Renovate](renovate.json) configuration is in the repository, but the app is not installed yet).
 - **Licenses and vulnerabilities** checked by [`dependencies.yml`](.github/workflows/dependencies.yml). Only OSI-approved licenses are accepted, with temporary, dated exceptions (`scripts/licenses/allowed.json`) and third-party attribution in [`docs/third-party-notices.md`](docs/third-party-notices.md). To avoid distributing sharp/libvips (LGPL-3.0), the portal's image optimizer is disabled and `/_next/image` returns 404.

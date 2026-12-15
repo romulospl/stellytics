@@ -1,5 +1,5 @@
 # Only for the production stack test (test/prod-stack-test.sh and the CI
-# `prod-stack` job). Adds a local S3 (SeaweedFS, Apache-2.0) in place of
+# `infra` job). Adds a local S3 (SeaweedFS, Apache-2.0) in place of
 # the production S3 storage. Never use in production.
 
 services:

@@ -10,6 +10,9 @@ export const PERIODS = {
   "30d": { label: "Last 30 days", unit: "day", count: 30 },
   "90d": { label: "Last 90 days", unit: "day", count: 90 },
   "12m": { label: "Last 12 months", unit: "month", count: 12 },
+  "24m": { label: "Last 24 months", unit: "month", count: 24 },
+  // From the first data on: the aggregates do not expire (decision 0019).
+  all: { label: "All time", unit: "month", count: null },
 } as const;
 
 export type PeriodKey = keyof typeof PERIODS;
@@ -32,6 +35,12 @@ export function parsePeriodKey(raw: unknown): PeriodKey {
   return typeof raw === "string" && Object.hasOwn(PERIODS, raw) ? (raw as PeriodKey) : DEFAULT_PERIOD;
 }
 
+// Text next to a change against the previous period; null for "all", which has
+// nothing before it to compare with.
+export function versusLabel(period: Pick<Period, "key" | "label">): string | null {
+  return period.key === "all" ? null : `vs previous ${period.label.replace(/^Last /, "")}`;
+}
+
 function startOf(unit: PeriodUnit, d: Date): Date {
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
@@ -45,10 +54,14 @@ function add(unit: PeriodUnit, d: Date, n: number): Date {
   return new Date(d.getTime() + n * (unit === "day" ? 86_400_000 : 3_600_000));
 }
 
-export function resolvePeriod(key: PeriodKey, now: Date = new Date()): Period {
+// `since` is the date of the first data, needed only by "all": use
+// tenantPeriod or operatorPeriod (src/lib/data/), which read it.
+export function resolvePeriod(key: PeriodKey, now: Date = new Date(), since?: Date): Period {
   const { label, unit, count } = PERIODS[key];
   const last = startOf(unit, now);
-  const startAt = add(unit, last, -(count - 1));
-  const buckets = Array.from({ length: count }, (_, i) => add(unit, startAt, i));
+  if (count === null && !since) throw new Error("The period of all time needs the date of the first data.");
+  const startAt = count === null ? startOf(unit, since! < now ? since! : now) : add(unit, last, -(count - 1));
+  const buckets: Date[] = [];
+  for (let at = startAt; at <= last; at = add(unit, at, 1)) buckets.push(at);
   return { key, label, unit, startAt, endAt: now, buckets };
 }

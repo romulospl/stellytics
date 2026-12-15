@@ -250,7 +250,7 @@ The keys' **Last used** column has a one-day granularity and is written in the b
 
 ## 5. Reading the dashboards
 
-Both dashboards have the period selector **Last 24 hours, 7 days, 30 days, 90 days and 12 months**, default 7 days. All times are **UTC**. The period ends now and starts at the beginning of an hour, day or month, so "Last 7 days" is the 6 previous full days plus today up to now. The period is in the URL (`?period=30d`), so you can share the link with others on the project.
+Both dashboards have the period selector **Last 24 hours, 7 days, 30 days, 90 days, 12 months, 24 months and All time**, default 7 days. All times are **UTC**. The period ends now and starts at the beginning of an hour, day or month, so "Last 7 days" is the 6 previous full days plus today up to now. The period is in the URL (`?period=30d`), so you can share the link with others on the project.
 
 ### 5.1 Site dashboard (`/sites/[siteId]`)
 

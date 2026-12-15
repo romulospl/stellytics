@@ -18,10 +18,10 @@ curl -H "Authorization: Bearer nrk_<your-read-key>" "https://<portal>/api/v1/web
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/projects` | Active projects, with their counts of sites and services |
-| `GET /api/v1/web?period=&project=` | Page views, visitors, visits, bounces and time per project, with the previous period |
+| `GET /api/v1/web?period=&project=` | Page views, visitors, visits, bounces and time per project, with the previous period (`previous`) |
 | `GET /api/v1/api?period=&project=` | Requests, 4xx, 5xx, p50 and p95 (in seconds) per project |
 
-`period` is `24h`, `7d` (default), `30d`, `90d` or `12m`, in UTC. An unknown value returns `400`.
+`period` is `24h`, `7d` (default), `30d`, `90d`, `12m`, `24m` or `all`, in UTC. `all` starts at the first month with data of any active project, shown in `period.startAt`, and its `previous` is `null`. An unknown value returns `400`.
 
 The numbers are the same as the operator dashboards. Removed and pending projects are not listed.
 

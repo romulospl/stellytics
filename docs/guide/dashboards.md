@@ -4,7 +4,8 @@ What each number on the dashboards means. Open the public demo at `/demo` to see
 
 ## Periods
 
-- Last 24 hours, 7 days (default), 30 days, 90 days and 12 months.
+- Last 24 hours, 7 days (default), 30 days, 90 days, 12 months and 24 months.
+- **All time**, from the first month with data. It has no previous period to compare with.
 - All times are **UTC**.
 - The period is in the URL (`?period=30d`), so you can share the link.
 

@@ -390,6 +390,21 @@ describe("responses", () => {
     expect(body.projects.find((p) => p.id === removedTenantId)).toBeUndefined();
   });
 
+  it("24 months and all time are readable; all time has no previous period", async () => {
+    const { key } = await newKey();
+    type Body = { period: { key: string; startAt: string }; projects: { id: string; totals: object | null; previous: object | null }[] };
+    const read = async (period: string) =>
+      (await (await call(getWeb, `/api/v1/web?period=${period}&limit=${PAGE_MAX}`, key)).json()) as Body;
+    const own = (body: Body) => body.projects.find((p) => p.id === activeTenantId)!;
+    const all = await read("all");
+    expect(all.period.key).toBe("all");
+    expect(Date.parse(all.period.startAt)).toBeLessThanOrEqual(Date.now());
+    expect(own(all).totals).not.toBeNull();
+    expect(own(all).previous).toBeNull();
+    expect(own(await read("24m")).previous).not.toBeNull();
+    expect((await call(getApi, "/api/v1/api?period=all", key)).status).toBe(200);
+  });
+
   it("unknown period: 400, and nothing reaches Umami", async () => {
     const { key } = await newKey();
     const res = await call(getWeb, "/api/v1/web?period=1y", key);

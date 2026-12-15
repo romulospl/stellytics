@@ -16,7 +16,7 @@ import {
   formatDuration,
   walletName,
 } from "@/lib/format";
-import { parsePeriodKey, resolvePeriod } from "@/lib/period";
+import { parsePeriodKey, resolvePeriod, versusLabel } from "@/lib/period";
 import { EVENT_FETCH_LIMIT, getSiteDashboard, TOP_LIMIT } from "@/lib/umami/stats";
 import { DEFAULT_EVENT_VALUES, DEFAULT_METRICS, startFakeUmami, type FakeUmami } from "./fake-umami";
 
@@ -115,6 +115,22 @@ describe("periods", () => {
     expect(month.buckets.map((b) => b.getUTCMonth())).toEqual([11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 
     expect(resolvePeriod("90d", NOW).buckets).toHaveLength(90);
+
+    const twoYears = resolvePeriod("24m", NOW);
+    expect(twoYears.startAt.toISOString()).toBe("2024-12-01T00:00:00.000Z");
+    expect(twoYears.buckets).toHaveLength(24);
+  });
+
+  it("all time goes from the month of the first data to now, with nothing to compare with", () => {
+    const all = resolvePeriod("all", NOW, new Date("2023-02-17T09:00:00Z"));
+    expect(all.startAt.toISOString()).toBe("2023-02-01T00:00:00.000Z");
+    expect(all.buckets).toHaveLength(46);
+    expect(all.buckets.at(-1)!.toISOString()).toBe("2026-11-01T00:00:00.000Z");
+    expect(versusLabel(all)).toBeNull();
+    expect(versusLabel(resolvePeriod("24m", NOW))).toBe("vs previous 24 months");
+    // First data in the future (clock change): the current month, never an empty chart.
+    expect(resolvePeriod("all", NOW, new Date("2027-01-01T00:00:00Z")).buckets).toHaveLength(1);
+    expect(() => resolvePeriod("all", NOW)).toThrow("first data");
   });
 });
 

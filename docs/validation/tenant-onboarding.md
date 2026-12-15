@@ -57,7 +57,7 @@ Prerequisite: the pilot's site served over HTTPS and permission to edit the `<he
 | W6 ● | Generate a known number of visits (for example, 5 page views on different pages) and open the dashboard `/sites/[siteId]` (5.1). Note the time until it shows up | Page views appear in the dashboard; the guide gives no time limit, so this script measures it | | |
 | W7 | SPA: navigate between 3 routes without reloading. Next.js: navigate with `<Link>` (3.2) | Each route change counts as a page view | | |
 | W8 ● | Check the dashboard: Page views, Unique visitors, Average visit duration, Bounce rate, the chart and the Referrers, Countries, Devices and Browsers lists (5.1) | The four numbers and the four lists show up; the change against the previous period shows up | | |
-| W9 | Change the period (24 hours to 12 months) and copy the URL with `?period=` (5) | The dashboard changes and the link opens the same period | | |
+| W9 | Change the period (24 hours to All time) and copy the URL with `?period=` (5) | The dashboard changes and the link opens the same period | | |
 | W10 ● | Compare the dashboard number with the one generated in W6 | Difference noted and explained (for example, the pilot's own visits, blocking) | | |
 | W11 | Cookies and storage: open the browser developer tools, Application tab, and look for a cookie or `localStorage` from the script (7) | No cookie. `localStorage` has `stellytics.choice` only after `optOut()` or `optIn()` is called (3.6) | | |
 | W12 | Optional: `window.stellytics?.event("...", {...})` (3.4.1) | No error; the event shows in the **Custom events** card of the site dashboard (5.1) | | |

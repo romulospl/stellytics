@@ -4,9 +4,10 @@ import { type ApiServiceDashboard, getServiceDashboard } from "@/lib/data/api-me
 import { listApiServices } from "@/lib/data/api-services";
 import { listSites } from "@/lib/data/sites";
 import { cachedDemo } from "@/lib/demo-cache";
+import { demoPeriod } from "@/lib/demo-period";
 import { SAMPLE_PROJECT, SAMPLE_SERVICE, SAMPLE_SITE, sampleServiceDashboard, sampleSiteDashboard } from "@/lib/demo-sample";
 import { env } from "@/lib/env";
-import { parsePeriodKey, type Period, resolvePeriod } from "@/lib/period";
+import type { Period } from "@/lib/period";
 import { getSiteDashboard, type SiteDashboard, UmamiError } from "@/lib/umami/stats";
 import { ServiceDashboardView } from "@/components/dashboards/service-dashboard";
 import { SiteDashboardView } from "@/components/dashboards/site-dashboard";
@@ -57,7 +58,7 @@ async function tenantSections(period: Period): Promise<{ name: string; web: WebS
 }
 
 export default async function DemoPage({ searchParams }: { searchParams: Promise<{ period?: string | string[] }> }) {
-  const period = resolvePeriod(parsePeriodKey((await searchParams).period));
+  const period = await demoPeriod((await searchParams).period);
   const sample = !env.demoTenantSlug;
   const { name, web, api } = sample
     ? {

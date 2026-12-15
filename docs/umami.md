@@ -82,6 +82,10 @@ Umami writes these columns only when it creates the session (`insert ... on conf
 
 The value of 7 days is recorded in `docs/privacy.md` (section 6), with the reasons in section 7. A failed web run is logged (`web run failed`) and, if it lasts two intervals, turns the `rollup` healthcheck red.
 
+### Country database
+
+The GeoLite2 City file in the image (`/app/geo`) also serves the web gateway, for `data-consent="auto"` ([decision 0022](decisions.md#0022-consent-asked-by-country)): the `geo-db` Compose service, on the same image, copies it to a volume on every `up`. When upgrading Umami, check that the file is still at that path.
+
 ### Shortening the retention on an existing install
 
 Installs from before #198 have `UMAMI_RETENTION_DAYS=183` in `.env.production`, and `deploy.sh` keeps it. The raw events are the only copy until the aggregates exist, and deleting them cannot be undone, so:

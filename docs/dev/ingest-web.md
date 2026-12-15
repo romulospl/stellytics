@@ -8,6 +8,7 @@ Routes, responses and variables are documented in the folder's `README.md`. Anti
 
 ## Layers
 
+- **Opt-in by country (`internal/optin`, decision 0022):** `GET /c?o=1` adds `"o": 1` or `0`. The list of jurisdictions without opt-in must equal the "Yes" rows of `docs/privacy.md`, section 8.2 (tested): change both together. Never return, store or log the country. The database (`GEO_DB`) is copied from the Umami image by the `geo-db` service; without it, everyone is asked.
 - **Visitor erasure (`POST /x`, `internal/erase`, decision 0021):** rate limit, JS proof, `ingest_site.domain` against the `Origin` header (`erase.FromSite`), then its own limit per truncated IP. Keep that order: the limit must be spent only by the site's own pages. It queues the day's visitor token (`dailykey.TokenOn`) through the function `visitor_erasure_enqueue`, the only write the `stellytics_ingest` user has. A request with a valid proof gets `204`, queued or dropped (`429` on the limit and `503` on a database failure are the only other answers); never make the answer depend on what exists, and never log the token. `services/rollup` does the erasing.
 
 - **JS execution proof (#25, `internal/proof`):** `GET /c?s=<website>` returns an HMAC-signed token (`PROOF_SECRET`); the script finds a nonce with `PROOF_BITS` leading zero bits in SHA-256 and sends `p:{t,n}` with each event. Without a valid proof: `204` and drop. The proof is never relayed to Umami. In Go tests, `proof.Solve` plays the script's role.

@@ -44,7 +44,7 @@ The collector drops traces, spans and logs. It keeps only counters and histogram
 
 ## Privacy
 
-The goal is GDPR compliance **without a consent banner**. Some countries still need one, or an opt-out: see [where opt-in is needed](docs/privacy.md#8-jurisdictions-where-opt-in-is-needed).
+The goal is GDPR compliance **without a consent banner**. Some countries still need one, or an opt-out, and `data-consent="auto"` on the tag asks only there: see [where opt-in is needed](docs/privacy.md#8-jurisdictions-where-opt-in-is-needed).
 
 | Topic | What stellytics does |
 |---|---|

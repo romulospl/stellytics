@@ -66,6 +66,7 @@ const probes: Probe[] = [
   { label: "POST /e", path: "/e", type: "xmlhttprequest" },
   { label: "POST /x", path: "/x", type: "xmlhttprequest" },
   { label: "GET /c", path: `/c?s=${websiteId}`, type: "xmlhttprequest" },
+  { label: "GET /c (data-consent=auto)", path: `/c?s=${websiteId}&o=1`, type: "xmlhttprequest" },
 ];
 
 // Controls the lists must block: if any passes, the matcher or the lists are broken and the

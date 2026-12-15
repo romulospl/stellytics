@@ -18,7 +18,7 @@ The production ones are in `.env.production` (template in `.env.production.examp
 " "$NEW" \| docker compose -f prod.yaml exec -T postgres psql -U postgres` (not tested). The web events in the interval are dropped: do it off-peak |
 | `STELLYTICS_INGEST_DB_PASSWORD`, `STELLYTICS_COLLECTOR_DB_PASSWORD` | Same for the gateway | Reapply `02-ingest-roles.sh` (idempotent), as in the guide |
 | `PORTAL_AUTH_SECRET` | All portal sessions end, and the email confirmation and password recovery links in progress also stop working (expected effect) | Warn the users |
-| `UMAMI_APP_SECRET` | Umami sessions end; the API key may stop working; the visitor salt changes, so returning visitors count again as unique until the month ends (rotate on the 1st, UTC) | If the portal gets 401 from Umami, generate a new one with the tunnel open: `UMAMI_URL=http://127.0.0.1:13001 pnpm --filter @stellytics/portal umami:service-account` (admin password in `UMAMI_ADMIN_PASSWORD`; the script uses `127.0.0.1:3001` by default, hence the variable) and put it in `UMAMI_API_KEY`. With `--revoke-old` the script deletes the service user's other keys |
+| `UMAMI_APP_SECRET` | The logins to the Umami interface end (their tokens are signed with the secret). The portal's `UMAMI_API_KEY` **keeps working** (checked on Umami 3.4.1, see below). The session IDs change, so the visitors of that day may count twice | None for the portal. Whoever uses the Umami interface through the tunnel signs in again |
 | `UMAMI_API_KEY` | The portal uses the new key when it is recreated | Run `sudo ./deploy.sh` again; revoke the old one with `--revoke-old` (above) or through the Umami interface (tunnel) |
 | Umami `admin` password | Only used through the interface, through the tunnel | Change it through the interface; it is never kept in `.env.production` |
 | `INGEST_PROOF_SECRET` | The challenges in circulation become invalid; browsers request a new one at `GET /c` on the next event | No action (minimum of 32 characters) |
@@ -48,10 +48,17 @@ Step 3 ("Check production") of `docs/deploy.md` (curls from outside and `docker 
 - Postgres does not come back with the new password: restore the previous `.env.production` (keep a copy beforehand) and repeat calmly.
 - A leaked credential that gives access to the backup bucket: treat it as a security incident ([vulnerabilities](vulnerabilities.md)) in addition to rotating.
 
+## The gateway's daily visitor key
+
+It is not in `.env.production`: the gateway draws it in memory at start and at each UTC midnight (decision 0018), and nobody can read or set it.
+
+- **Cut the link between visitors and today's sessions now** (for example, on a request that cannot wait until midnight UTC): `compose restart ingest-web`. The gateway draws a new key, and the sessions written so far today can no longer be tied to the visitors who made them. Effects: events are dropped for the few seconds of the restart, and the visitors who come back later that day count a second time.
+- Nothing to do at the daily rotation, on a deploy or on a restore: every start draws a new key.
+
 ## Not tested
 
-**`UMAMI_APP_SECRET` and the API key, from the Umami 3.4.1 source (not observed on a running instance):** the API key is checked by comparing `hash(key)` with the database (`hashApiKey` in `src/lib/api-key.ts`), without the secret, so the key should keep working after the change; what ends are the interface logins, whose tokens are signed with the secret. Since [decision 0018](../decisions.md#0018-daily-random-key-for-the-umami-session-id) the session ID also depends on the gateway's daily key, so returning visitors count again only for the day of the change, not until the month ends.
+**`UMAMI_APP_SECRET` and the API key (checked on 15 December 2026, local Compose stack, Umami 3.4.1):** a key made by `umami:service-account` answered `200` on `/api/websites` and `/api/me` before and after Umami was recreated with a different `APP_SECRET`, while an interface login token issued before the change answered `401` after it. It matches the source: the API key is checked by comparing `hash(key)` with the database (`hashApiKey` in `src/lib/api-key.ts`), without the secret, and the login tokens are signed with it. Since [decision 0018](../decisions.md#0018-daily-random-key-for-the-umami-session-id) the session ID also depends on the gateway's daily key, so returning visitors count again only for the day of the change, not until the month ends.
 
 **One-time change at the cut-over of decision 0018:** change `UMAMI_APP_SECRET` together with the deploy that brings the daily key, and destroy the old value, including copies of `.env.production`. Without the old secret, the session IDs stored before the change can no longer be recomputed from an IP and a User-Agent.
 
-No change has been made in production. The "Rotating a secret" section of `docs/deploy.md` was written from the infra files, not run; the behaviour of `UMAMI_API_KEY` after changing `UMAMI_APP_SECRET` was not observed either.
+No change has been made in production. The "Rotating a secret" section of `docs/deploy.md` was written from the infra files, not run; the behaviour of `UMAMI_API_KEY` after changing `UMAMI_APP_SECRET` was observed only on the local stack (above), not in production.

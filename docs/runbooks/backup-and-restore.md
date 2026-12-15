@@ -49,6 +49,23 @@ If the key **leaks**, the response (still **not tested**) is: create a new bucke
 - After a restore: `docker compose -f prod.yaml ps` all `healthy`, the checks in step 3 ("Check production") of `docs/deploy.md`, signing in to the portal and opening a site's dashboard, and a new `systemctl start stellytics-backup`. Only delete `postgres.before-*` after that.
 - **Rehearsal:** the restore is tested on every PR by the CI `infra` job (`infra/compose/test/prod-stack-test.sh`, with a local S3). Against the real bucket, rehearse on a throwaway VPS before you need it (pending item recorded in `docs/deploy.md`); record the date of the first rehearsal here: **never done**.
 
+## After a restore: privacy steps
+
+A restore to `LATEST` replays every archived WAL segment, so what was erased before the failure stays erased. A restore **to an earlier point in time** (`TARGET`) brings back whatever was erased after that time. In both cases:
+
+1. **Retention and location run again on their own.** The rollup job starts with the stack and, on its first run (`ROLLUP_INTERVAL`, 15 minutes by default), deletes the web events older than `UMAMI_RETENTION_DAYS` and blanks the region and city of the sessions. Confirm in `compose logs rollup`: `Umami retention finished`, and `Umami location cleared` when there was something to clear.
+2. **Visitor sessions need nothing.** The gateway draws a new daily key at start (decision 0018), and the restored session IDs cannot be recomputed, provided the `UMAMI_APP_SECRET` in use before the cut-over of decision 0018 was destroyed ([secret rotation](secret-rotation.md)).
+3. **Point in time only: erasures made after `TARGET` come back.** Before the restore, while the current database still opens, save the list of what was erased since `TARGET` (run it against the database that is about to be replaced, or against a copy started from `postgres.before-*`):
+
+   ```sql
+   SELECT at, action, tenant_id FROM audit_log
+   WHERE action IN ('tenant.purged', 'account.deleted') AND at >= '<TARGET>'
+   ORDER BY at;
+   ```
+
+   After the restore, each project in that list has to be erased again. **There is no command for it yet:** project erasure only exists as the portal's "Erase project data" action, which this version of the portal does not expose. Until a command exists, record the list and the pending erasures in the incident, and escalate to whoever maintains the portal. If the VPS was lost, the list cannot be recovered and this step cannot be done.
+4. **New base backup** right after (`systemctl start stellytics-backup`), as in the restore steps.
+
 ## When to escalate
 
 - `backup-list` empty or with no new backup for more than 2 days and the cause is not credentials or network.
@@ -58,4 +75,4 @@ If the key **leaks**, the response (still **not tested**) is: create a new bucke
 
 ## Not tested
 
-A restore against a real S3 bucket, `journalctl` and the units on a real VPS, `pg_stat_archiver` in the production environment and changing the encryption key.
+The "After a restore: privacy steps" above (written from the code, not run; the `audit_log` query was not run against a restored database). A restore against a real S3 bucket, `journalctl` and the units on a real VPS, `pg_stat_archiver` in the production environment and changing the encryption key.

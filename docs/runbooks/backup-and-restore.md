@@ -73,6 +73,7 @@ A restore to `LATEST` replays every archived WAL segment, so what was erased bef
 
    It does what "Erase project data" does in the portal (sites in Umami, site, service and key rows, API metrics, web aggregates; the project row stays, as removed) and, with `--owner-account`, also deletes the owner's account, as the owner's own account deletion did. It cannot be undone, and it writes `tenant.purged` (and `account.deleted`) to the `audit_log` with no actor. An `account.deleted` row with no project (a user who had none) has no slug in the list and is **not covered**: delete that account by hand. If the VPS was lost, the list cannot be recovered and this step cannot be done.
    A `visitor.erased` row says that one or more visits of that project were erased, not which: the value is never recorded. Ask the project for the request, which it keeps (`docs/privacy.md`, section 7.3), and run `./operator.sh erase-visitor --slug <slug> --yes` again with the same value. It is not needed if the erasure was more than 7 days ago, because the retention in step 1 deletes those events. The exception is a custom event, referrer or wallet named after the value, whose statistics do not expire.
+   A `visitor.erased` row with `"by": "visitor"` came from the button to refuse on the site. It cannot be repeated, because the day's key is gone; those events leave with the retention in step 1.
 4. **New base backup** right after (`systemctl start stellytics-backup`), as in the restore steps.
 
 ## When to escalate

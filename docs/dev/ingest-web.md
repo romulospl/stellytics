@@ -2,14 +2,16 @@
 
 Routes, responses and variables are documented in the folder's `README.md`. Anti-bot layers and limits in `docs/anti-bot-and-supply-chain.md`. There is no E3 spec; the contract is here and in the gateway and tracker READMEs.
 
-- `main.go` only builds the configuration and the server; routes in `handler.go`; packages in `internal/` (`config`, `clientip`, `limit`, `site`, `relay`, `proof`, `fingerprint`, `dailykey`).
-- Routes: `POST /e` (JSON with `Content-Type` `text/plain` or `application/json`, open CORS, no cookies), `GET /c` (JS proof challenge), `GET /s/` (files from `SCRIPT_DIR`, one-year immutable cache) and `GET /healthz` (503 when Postgres or Umami does not respond; cached 5 s).
+- `main.go` only builds the configuration and the server; routes in `handler.go`; packages in `internal/` (`config`, `clientip`, `limit`, `site`, `relay`, `proof`, `fingerprint`, `dailykey`, `erase`).
+- Routes: `POST /e` (JSON with `Content-Type` `text/plain` or `application/json`, open CORS, no cookies), `POST /x` (a visitor's erasure request, decision 0021), `GET /c` (JS proof challenge), `GET /s/` (files from `SCRIPT_DIR`, one-year immutable cache) and `GET /healthz` (503 when Postgres or Umami does not respond; cached 5 s).
 - Order in `POST /e`: rate limit, Global Privacy Control (`Sec-GPC: 1` is dropped with `204`), JS proof, `ingest_site`, fingerprints, relay.
 
 ## Layers
 
+- **Visitor erasure (`POST /x`, `internal/erase`, decision 0021):** rate limit, JS proof, `ingest_site.domain` against the `Origin` header (`erase.FromSite`), then its own limit per truncated IP. Keep that order: the limit must be spent only by the site's own pages. It queues the day's visitor token (`dailykey.TokenOn`) through the function `visitor_erasure_enqueue`, the only write the `stellytics_ingest` user has. A request with a valid proof gets `204`, queued or dropped (`429` on the limit and `503` on a database failure are the only other answers); never make the answer depend on what exists, and never log the token. `services/rollup` does the erasing.
+
 - **JS execution proof (#25, `internal/proof`):** `GET /c?s=<website>` returns an HMAC-signed token (`PROOF_SECRET`); the script finds a nonce with `PROOF_BITS` leading zero bits in SHA-256 and sends `p:{t,n}` with each event. Without a valid proof: `204` and drop. The proof is never relayed to Umami. In Go tests, `proof.Solve` plays the script's role.
-- **`ingest_site` contract** (E2 spec, sections 4 and 6): the gateway connects as `stellytics_ingest` and only reads `ingest_site(umami_website_id, accepts_ingest)`, created by `apps/portal/drizzle/0002_ingest_views.sql`. A refused site gets the same response as success (`204`) and the event is dropped; cache of at most 1 minute.
+- **`ingest_site` contract** (E2 spec, sections 4 and 6): the gateway connects as `stellytics_ingest` and reads only `ingest_site(umami_website_id, accepts_ingest, domain)`, created by `apps/portal/drizzle/0002_ingest_views.sql` (`domain` since `0014_visitor_erasure.sql`). Its only write is the function `visitor_erasure_enqueue`. A refused site gets the same response as success (`204`) and the event is dropped; cache of at most 1 minute.
 - **Fingerprints per IP (#26, `internal/fingerprint`):** hash of UA, `Accept-Language`, language and screen, in memory only. Per truncated IP and site (separate per site so one tenant cannot exhaust others' quota), accepts up to `FINGERPRINT_LIMIT` distinct fingerprints in a sliding window (`FINGERPRINT_WINDOW`); new ones beyond that get `204` and are dropped.
 
 ## Relay to Umami

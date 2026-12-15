@@ -7,8 +7,8 @@ Umami (v3.4.1, [ADR 0001](decisions.md#0001-base-tool)) runs **with no patch at 
 Umami publishes no port (`infra/compose/dev.yaml`). Only the portal and the `ingest-web` gateway talk to it, through `http://umami:3000` on the Compose network. If Umami's `/api/send` were reachable, anyone could send events directly, without going through the gateway's proof of JS execution, per-IP limit and IP truncation; and the administration interface would be exposed.
 
 - **Compose:** the `umami` service has no `ports`. For development, `infra/compose/umami-port.yaml` publishes the port on `127.0.0.1:3001`; only CI and the developer's machine use that file.
-- **Caddy (production, [#14](https://github.com/romulospl/stellytics/issues/14)):** it must not have a route to Umami. Only the gateway (`/e`, `/c` and `/s/`), the portal and the OTLP routes are published (see [`infra/README.md`](../infra/README.md)).
-- **Gateway:** it only answers `POST /e`, `GET /c`, `GET /s/` and `GET /healthz`. It relays only `/api/send` to Umami, with the payload rebuilt; `/api/record` and Umami's other routes do not exist on it.
+- **Caddy (production, [#14](https://github.com/romulospl/stellytics/issues/14)):** it must not have a route to Umami. Only the gateway (`/e`, `/x`, `/c` and `/s/`), the portal and the OTLP routes are published (see [`infra/README.md`](../infra/README.md)).
+- **Gateway:** it only answers `POST /e`, `POST /x`, `GET /c`, `GET /s/` and `GET /healthz`. It relays only `/api/send` to Umami, with the payload rebuilt; `/api/record` and Umami's other routes do not exist on it.
 
 The CI `compose` job checks that the service publishes no port and that no port published by the environment answers `/api/send` or `/api/record` the way Umami would.
 
@@ -40,7 +40,7 @@ Umami 3.4.1 computes the session ID as `uuid5(hash(website_id, ip, user_agent, s
 The gateway never relays the client's `id`. It fills the field itself with a visitor token keyed with a random key that lives only in its memory and changes every UTC day (`services/ingest-web/internal/dailykey`, [decision 0018](decisions.md#0018-daily-random-key-for-the-umami-session-id)). Two effects in the `umami` database:
 
 - `session.session_id` can no longer be recomputed after the day ends, even with `APP_SECRET`, the IP and the User-Agent.
-- `session.distinct_id` holds the token of the day (32 base64url characters) until the rollup job blanks it, after the day ends ("Event retention" below).
+- `session.distinct_id` holds the token of the day (32 base64url characters) until the rollup job blanks it, after the day ends ("Event retention" below). While a visitor's erasure request could not be honoured, the tokens of past days are kept until a run honours it ([decision 0021](decisions.md#0021-erasure-asked-by-the-visitor-from-the-script)).
 
 **`SALT_ROTATION=day`** is set on the `umami` service in both Compose files as a second layer: if the gateway's token were ever missing, the sessions would still be split per UTC day instead of per month. It does not replace the token: Umami's salt is the hash of a date, with nothing random in it, so on its own the session ID would stay recomputable with `APP_SECRET`.
 
@@ -61,6 +61,8 @@ Umami 3.4.1 **has no** event retention setting of its own (no environment variab
 
 The SQL (`services/rollup/web.go`) repeats Umami 3.4.1's own queries on the `website_event`, `session` and `event_data` tables. `TestE2EWebParity` (CI `compose` job) compares the result with `/stats`, `/pageviews`, `/metrics` and `/event-data/values` on the real Umami; **when upgrading Umami, this test must pass before deploying**.
 
+Before compacting, each run erases the sessions whose visitor asked for it from the script (`visitor_erasure_request`, decision 0021), so that an erased visit of the open day is in no count.
+
 What the job erases, in this order, never past the first day not yet compacted:
 
 1. **Events** in `website_event` older than the retention, with their rows in `event_data` and `revenue`.
@@ -74,7 +76,7 @@ On the same run, the job also trims what each session stores beyond the RFP's me
 |---|---|---|
 | `region`, `city` | Umami geolocates the truncated IP down to the city with its bundled GeoLite2-City database; RFP 3.2 asks for country only, and the portal reads only `country` | Every run |
 | `screen`, `language` | No dashboard reads them; the device class is its own column, filled when the session is created | Every run |
-| `distinct_id` | The gateway's visitor token of the day, which means nothing once the day ends | Once the session's UTC day has ended |
+| `distinct_id` | The gateway's visitor token of the day, which means nothing once the day ends | Once the session's UTC day has ended; later only while a visitor's erasure request is waiting to be honoured (decision 0021) |
 
 Umami writes these columns only when it creates the session (`insert ... on conflict do nothing`) and never reads them back to accept an event, so later events of the same visitor still land in the same session (checked on the local stack with Umami 3.4.1). What stays per session: browser, operating system, device class and country. The same test covers it.
 

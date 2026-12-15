@@ -16,7 +16,7 @@ Visitor events are pseudonymised at collection: the session ID depends on a rand
 ## Never collected from visitors
 
 - **No cookies** and no identifier kept in the browser. The only thing the script can store there is the visitor's own choice to be counted or not, after they make it.
-- **Nothing at all** from visitors who [refuse](script-tag.md#let-visitors-refuse) or whose browser has Global Privacy Control on.
+- **Nothing at all** from visitors who [refuse](script-tag.md#let-visitors-refuse) or whose browser has Global Privacy Control on. Refusing also erases what that browser sent earlier the same day, when it can still be found ([details](script-tag.md#let-visitors-refuse)).
 - **No full IP.** The gateway truncates it before anything else (`203.0.113.77` becomes `203.0.113.0`; IPv6 keeps only the first /48).
 - No session recording and no heatmaps.
 
@@ -27,7 +27,7 @@ Visitor events are pseudonymised at collection: the session ID depends on a rand
 
 ## What you control
 
-This page describes script v1.7.0. Older versions also send `utm_*` parameters, the referrer's path and the browser language, and have no opt-out. Global Privacy Control is honoured for every version.
+This page describes script v1.8.0. Versions before v1.7.0 also send `utm_*` parameters, the referrer's path and the browser language, and have no opt-out; v1.7.0 has the opt-out but does not erase the day's visits. Global Privacy Control is honoured for every version.
 
 - Paths, routes and custom event properties are defined by your project. Keep personal data out of them.
 - The script uses no cookies, but some countries still ask for consent or an opt-out. [Where opt-in is needed](../privacy.md#8-jurisdictions-where-opt-in-is-needed) lists them and what your site has to do in each.

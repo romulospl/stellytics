@@ -102,6 +102,7 @@ The isolation suite gained two cases: the tenant member gets 404 on the global d
 - **Portal:** `src/lib/data/web-metrics.ts` reads the closed days; `stats.ts` and `overview.ts` add the open day from Umami. The tenant dashboard, the operator view, the read API and the public card all go through them.
 - **Reading all of it:** the periods `24m` and `all` (`src/lib/data/history.ts` finds the first day) reach what the 12 months do not.
 - **Erasing a visitor:** `services/rollup/erase.go`, run by `operator.sh erase-visitor` ([`privacy.md`](privacy.md), section 7.3), tested in `erase_test.go` and, on the real Umami schema, by `TestE2EEraseVisitor`.
+- **Erasure by the visitor:** script v1.8.0, `POST /x` on the gateway and `eraseRequested` in the job ([decision 0021](decisions.md#0021-erasure-asked-by-the-visitor-from-the-script)).
 - **What changed in the numbers:** the previous period's first, partial day is an estimate; days from before decision 0018 may show more visitors in long periods. The rest matches Umami, checked on the real 3.4.1 by `TestE2EWebParity`.
 - **Tests:** `services/rollup/web_test.go`, `web_e2e_test.go`, `apps/portal/test/web-aggregates.test.ts` and the erasure cases of `isolation.test.ts`.
 

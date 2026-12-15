@@ -49,7 +49,7 @@ The goal is GDPR compliance **without a consent banner**. Some countries still n
 | Topic | What stellytics does |
 |---|---|
 | IP address | The last IPv4 octet is discarded (for IPv6 only the /48 is kept) before geolocation. The full IP is never stored, not even in logs |
-| Browser | No cookies and no identifier. Visitors can refuse, and Global Privacy Control is honoured; only that choice is stored in the browser |
+| Browser | No cookies and no identifier. Visitors can refuse, which also erases their visits of the day (best effort, see [privacy.md](docs/privacy.md#73-answering-a-visitors-erasure-request)), and Global Privacy Control is honoured; only that choice is stored in the browser |
 | Visitors | Counted per UTC day. The session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day |
 | Umami | Session recording and heatmaps are off |
 | API | Traces, spans and logs are dropped at the collector; only counters and histograms per normalized route are kept |

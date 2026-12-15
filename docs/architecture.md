@@ -36,7 +36,7 @@ flowchart LR
   api -->|"OTLP + ingest key"| col
   api -.->|"OTLP (dual-export)"| apm
   person -->|"HTTPS"| caddy
-  caddy -->|"/e /c /s/ /healthz"| gw
+  caddy -->|"/e /x /c /s/ /healthz"| gw
   caddy --> portal
   gw -->|"truncated IP"| umami
   umami --> dbu
@@ -148,7 +148,7 @@ Why two languages: TypeScript for everything that has a screen and for the brows
 - The full IP is never written; the approximate location uses the truncated IP.
 - No cookies and no identifier in the browser; only the visitor's choice to be counted or not is stored there, after they make it.
 - Umami session recording and heatmaps stay off.
-- No gateway or Caddy log keeps the IP or `User-Agent`. Caddy has no access log and filters request data out of the error logs; the gateway only records the path of its own routes (`/e`, `/c`), never the page visited.
+- No gateway or Caddy log keeps the IP or `User-Agent`. Caddy has no access log and filters request data out of the error logs; the gateway only records the path of its own routes (`/e`, `/x`, `/c`), never the page visited.
 
 ## Infrastructure
 

@@ -33,6 +33,8 @@ stellytics does not try to tell "human" from "robot" with certainty. The strateg
 
 Between layers 1 and 2 the gateway also drops, with `204`, every event from a browser with Global Privacy Control on (`Sec-GPC: 1`). It is a privacy rule, not an anti-bot layer ([decision 0020](decisions.md#0020-visitor-choice-in-the-script)).
 
+`POST /x`, a visitor's request to erase their visits of the day, goes through layers 1 to 3 (with a body of up to 1 KiB; a larger or malformed one answers `400`, another content type `415`) and then adds a check of the `Origin` header against the site's domain and a limit of its own (5 at once, then one a minute per truncated IP), in that order. It answers `204` whether the request was queued or dropped, `429` on either limit and `503` when the database fails. The risks it brings and their controls are in [decision 0021](decisions.md#0021-erasure-asked-by-the-visitor-from-the-script).
+
 Failures of layers 3, 4 and 5 answer `204`, the same as success, so as not to hint at which rule blocked the event or whether a site exists (E2 spec, section 6, in [`e2-tenants-and-access-control.md`](specs/e2-tenants-and-access-control.md)). This applies only to those layers; other responses from `handler.go` are visible to whoever tests:
 
 | Response | When |
@@ -95,7 +97,7 @@ For each pair (truncated IP, site), the `Counter` accepts up to `FINGERPRINT_LIM
 
 ### Rate limit (`internal/limit`)
 
-Token bucket per truncated IP (20 events/s with a burst of 40, by default), in memory, with cleanup of keys idle for more than 10 minutes. It applies to `POST /e` and to `GET /c`. For the same reason as above, it is per process and does not stop a distributed attack. Trust in the client IP depends on `TRUSTED_PROXIES` (`X-Forwarded-For` is only valid when it comes from them; see `internal/clientip`).
+Token bucket per truncated IP (20 events/s with a burst of 40, by default), in memory, with cleanup of keys idle for more than 10 minutes. It applies to `POST /e`, `POST /x` and `GET /c`. For the same reason as above, it is per process and does not stop a distributed attack. Trust in the client IP depends on `TRUSTED_PROXIES` (`X-Forwarded-For` is only valid when it comes from them; see `internal/clientip`).
 
 ### What the gateway never trusts from the client
 

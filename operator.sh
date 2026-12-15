@@ -11,13 +11,15 @@
 #   sudo ./operator.sh uninvite --email <email>
 #   sudo ./operator.sh promote  --email <email>
 #   sudo ./operator.sh demote   --email <email>
+#   sudo ./operator.sh erase-project --slug <slug> [--owner-account] [--yes]
+#                                               # erases a project's data; without --yes only shows it
 #
 # `create` also works, with the password in OPERATOR_PASSWORD (it is passed to
 # the container only when set).
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
   exit 1
 fi
 

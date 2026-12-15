@@ -11,6 +11,7 @@
 //   pnpm operator:create  --email scf@example.org --name "Name"
 //   pnpm operator:promote --email person@example.org
 //   pnpm operator:demote  --email person@example.org
+//   pnpm operator:erase-project --slug <slug> [--owner-account] [--yes]
 //
 // - invite: DISABLED while the portal has no /invite/<token> page (it is public
 //   and read-only since #186); the command refuses and sends nothing. Use
@@ -27,6 +28,16 @@
 // - promote: existing account that is not a tenant member (D2: an operator has
 //   no project; someone from the SCF with a project uses two accounts).
 // - demote: turns the operator back into a regular user.
+// - erase-project: erases what a project collected, the same as "Erase project
+//   data" in the portal (src/lib/data/erasure.ts, #154): its sites in Umami,
+//   the site, service and key rows and the API metrics; the project row stays,
+//   marked as removed. With --owner-account it also deletes the account of the
+//   project's owner, as the owner's own "delete my account" does. Without
+//   --yes it only shows what would be erased. It exists to erase again after a
+//   restore to a point in time brought the data back
+//   (docs/runbooks/backup-and-restore.md); it cannot be undone. Needs
+//   UMAMI_URL and UMAMI_API_KEY when the project has sites (the portal
+//   container has both).
 // Every change goes to audit_log (null actor = script). Promote and demote end
 // the account's sessions, so the new role applies on the next request.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -38,10 +49,22 @@ import postgres from "postgres";
 
 const INVITE_DAYS = 3;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const COMMANDS = ["invite", "uninvite", "list", "create", "promote", "demote"];
+const COMMANDS = ["invite", "uninvite", "list", "create", "promote", "demote", "erase-project"];
+// Same marker as the trigger in drizzle/0009_erasure.sql and ANONYMIZED_ACTOR
+// in src/lib/data/erasure.ts.
+const ANONYMIZED_ACTOR = "[erased]";
 
 const [command, ...rest] = process.argv.slice(2);
-const { values } = parseArgs({ args: rest, options: { email: { type: "string" }, name: { type: "string" } } });
+const { values } = parseArgs({
+  args: rest,
+  options: {
+    email: { type: "string" },
+    name: { type: "string" },
+    slug: { type: "string" },
+    "owner-account": { type: "boolean", default: false },
+    yes: { type: "boolean", default: false },
+  },
+});
 
 function fail(message) {
   console.error(message);
@@ -85,7 +108,9 @@ async function askEmail() {
 
 let email = values.email?.trim().toLowerCase();
 if (command === "invite" && !email) email = await askEmail();
-if (command !== "list") {
+if (command === "erase-project") {
+  if (!values.slug?.trim()) fail("Give --slug.");
+} else if (command !== "list") {
   if (!email) fail("Give --email.");
   if (!EMAIL_PATTERN.test(email)) fail(`Invalid email: ${email}`);
 }
@@ -113,6 +138,26 @@ async function audit(tx, action, details) {
 // Expired invites only matter until someone looks: they hold an email and no longer work.
 async function purgeExpired(tx) {
   await tx`delete from operator_invite where expires_at <= now()`;
+}
+
+// Deletes a site in Umami; 404 counts as success, so that repeating an erasure
+// that stopped halfway completes (same rule as src/lib/umami/purge.ts). The
+// message carries neither the response body nor the key.
+async function deleteUmamiWebsite(umamiWebsiteId) {
+  const base = process.env.UMAMI_URL.replace(/\/+$/, "");
+  let response;
+  try {
+    response = await fetch(`${base}/api/websites/${umamiWebsiteId}`, {
+      method: "DELETE",
+      headers: { accept: "application/json", authorization: `Bearer ${process.env.UMAMI_API_KEY}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    throw new Refused(`Umami did not answer (${error.name}). Nothing was erased in the database; run it again.`);
+  }
+  if (!response.ok && response.status !== 404) {
+    throw new Refused(`Umami answered ${response.status}. Nothing was erased in the database; run it again.`);
+  }
 }
 
 function inviteEmail(url, expiresAt) {
@@ -175,6 +220,60 @@ try {
     for (const o of operators) console.log(`  ${o.email}  ${o.name}  since ${o.created_at.toISOString().slice(0, 10)}`);
     console.log(`Pending invites (${invites.length}):`);
     for (const i of invites) console.log(`  ${i.email}  expires ${i.expires_at.toISOString()}`);
+  } else if (command === "erase-project") {
+    const slug = values.slug.trim();
+    const [project] = await sql`select id, name, slug, status from tenant where slug = ${slug}`;
+    if (!project) throw new Refused(`No project with the slug ${slug}.`);
+    const sites = await sql`select umami_website_id from site where tenant_id = ${project.id}`;
+    const [counts] = await sql`
+      select (select count(*) from api_service where tenant_id = ${project.id})::int as services,
+             (select count(*) from ingest_key where tenant_id = ${project.id})::int as keys`;
+    let owner;
+    if (values["owner-account"]) {
+      [owner] = await sql`
+        select u.id from "user" u join tenant_member m on m.user_id = u.id
+        where m.tenant_id = ${project.id} and m.role = 'owner'`;
+      if (!owner) throw new Refused(`The project ${slug} has no owner account. Run it without --owner-account.`);
+    }
+    console.log(`Project ${project.name} (${project.slug}), status ${project.status}:`);
+    console.log(`  ${sites.length} site(s) with everything they collected in Umami`);
+    console.log(`  ${counts.services} API service(s), ${counts.keys} ingest key(s) and all API metrics`);
+    if (owner) console.log("  the owner's account (sessions, password and membership)");
+    if (!values.yes) {
+      console.log("Nothing was erased. This cannot be undone; run it again with --yes to erase.");
+    } else {
+      if (sites.length > 0 && !(process.env.UMAMI_URL && process.env.UMAMI_API_KEY)) {
+        throw new Refused("Set UMAMI_URL and UMAMI_API_KEY: the project has sites to delete in Umami. Nothing was erased.");
+      }
+      // Umami first, as in erasure.ts: if the database part fails, repeating completes.
+      for (const row of sites) await deleteUmamiWebsite(row.umami_website_id);
+      await sql.begin(async (tx) => {
+        // The key references the service: it goes first.
+        await tx`delete from ingest_key where tenant_id = ${project.id}`;
+        await tx`delete from api_service where tenant_id = ${project.id}`;
+        await tx`delete from site where tenant_id = ${project.id}`;
+        await tx`select api_metric_purge_tenant(${project.id}::uuid)`;
+        if (project.status !== "removed") {
+          await tx`update tenant set status = 'removed', status_changed_at = clock_timestamp(),
+                     status_changed_by = null, status_reason = 'Project data erased by the administration script.'
+                   where id = ${project.id}`;
+        }
+        await tx`insert into audit_log (at, actor_user_id, action, tenant_id, details)
+                 values (clock_timestamp(), null, 'tenant.purged', ${project.id}, ${sql.json({ sites: sites.length })})`;
+        if (owner) {
+          // Same steps as deleteOwnAccount: read keys the user created, the
+          // record, the anonymization of their actions and the user row
+          // (session, account and tenant_member go by cascade).
+          await tx`delete from operator_api_key where created_by = ${owner.id}`;
+          await tx`insert into audit_log (at, actor_user_id, action, tenant_id, details)
+                   values (clock_timestamp(), ${ANONYMIZED_ACTOR}, 'account.deleted', ${project.id},
+                           ${sql.json({ sites: sites.length })})`;
+          await tx`update audit_log set actor_user_id = ${ANONYMIZED_ACTOR} where actor_user_id = ${owner.id}`;
+          await tx`delete from "user" where id = ${owner.id}`;
+        }
+      });
+      console.log(`Project ${project.slug} erased${owner ? ", with the owner's account" : ""}.`);
+    }
   } else if (command === "create") {
     const password = process.env.OPERATOR_PASSWORD;
     if (!values.name || !password) throw new Refused("Give --name, and the password in OPERATOR_PASSWORD.");

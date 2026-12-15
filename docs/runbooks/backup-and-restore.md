@@ -58,12 +58,20 @@ A restore to `LATEST` replays every archived WAL segment, so what was erased bef
 3. **Point in time only: erasures made after `TARGET` come back.** Before the restore, while the current database still opens, save the list of what was erased since `TARGET` (run it against the database that is about to be replaced, or against a copy started from `postgres.before-*`):
 
    ```sql
-   SELECT at, action, tenant_id FROM audit_log
-   WHERE action IN ('tenant.purged', 'account.deleted') AND at >= '<TARGET>'
-   ORDER BY at;
+   SELECT a.at, a.action, t.slug FROM audit_log a JOIN tenant t ON t.id = a.tenant_id
+   WHERE a.action IN ('tenant.purged', 'account.deleted') AND a.at >= '<TARGET>'
+   ORDER BY a.at;
    ```
 
-   After the restore, each project in that list has to be erased again. **There is no command for it yet:** project erasure only exists as the portal's "Erase project data" action, which this version of the portal does not expose. Until a command exists, record the list and the pending erasures in the incident, and escalate to whoever maintains the portal. If the VPS was lost, the list cannot be recovered and this step cannot be done.
+   After the restore, erase each project in that list again, as root, from the repository root. Without `--yes` the command only shows what it would erase:
+
+   ```bash
+   ./operator.sh erase-project --slug <slug>                         # shows what would be erased
+   ./operator.sh erase-project --slug <slug> --yes                   # for a tenant.purged row
+   ./operator.sh erase-project --slug <slug> --owner-account --yes   # for an account.deleted row
+   ```
+
+   It does what "Erase project data" does in the portal (sites in Umami, site, service and key rows, API metrics; the project row stays, as removed) and, with `--owner-account`, also deletes the owner's account, as the owner's own account deletion did. It cannot be undone, and it writes `tenant.purged` (and `account.deleted`) to the `audit_log` with no actor. An `account.deleted` row with no project (a user who had none) has no slug in the list and is **not covered**: delete that account by hand. If the VPS was lost, the list cannot be recovered and this step cannot be done.
 4. **New base backup** right after (`systemctl start stellytics-backup`), as in the restore steps.
 
 ## When to escalate
@@ -75,4 +83,4 @@ A restore to `LATEST` replays every archived WAL segment, so what was erased bef
 
 ## Not tested
 
-The "After a restore: privacy steps" above (written from the code, not run; the `audit_log` query was not run against a restored database). A restore against a real S3 bucket, `journalctl` and the units on a real VPS, `pg_stat_archiver` in the production environment and changing the encryption key.
+The "After a restore: privacy steps" above as a whole: `erase-project` is covered by the portal's tests (`apps/portal/test/operator.test.ts`), but the sequence was not run after a real restore, and the `audit_log` query was not run against a restored database. A restore against a real S3 bucket, `journalctl` and the units on a real VPS, `pg_stat_archiver` in the production environment and changing the encryption key.

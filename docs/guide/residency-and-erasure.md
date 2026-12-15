@@ -4,7 +4,7 @@ Where the data lives, how long it stays and how to delete it.
 
 ## Where it lives
 
-All data stays in the region of the server and backup bucket the operator chooses. The operator declares that region before receiving data. Backups leave the server encrypted.
+All data stays in the region of the server and backup bucket the operator chooses. The operator declares that region before receiving data. Backups are optional; when they are on, they leave the server encrypted.
 
 ## How long it stays
 
@@ -15,16 +15,22 @@ All data stays in the region of the server and backup bucket the operator choose
 | API metrics per minute | 35 days |
 | API metrics per hour and per day | 25 months |
 | Sites, services and keys | Until the project is erased |
-| Backups | Until they leave the backup window (7 full backups by default) |
+| Backups, when on | Until they leave the backup window (7 full backups by default) |
 
 ## Delete your data
 
-- **A project:** whoever operates the instance can erase a removed project. Its sites, services, keys and collected data, statistics included, are deleted.
+- **A project:** whoever operates the instance erases it with a command on the server; this version of the portal has no screen for it. Its sites, services, keys and collected data, statistics included, are deleted.
 - **Old events:** deleted automatically after the periods above.
 
 ## Individual visitors
 
-There is no way to match one visitor's request to stored rows: no cookie or identifier ties them to their data. The individual events leave after 7 days; what stays are counts per day, with no visitor in them.
+Visitor events are pseudonymised at collection: the session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day. After that day nobody, including the operator, can link stored events to a person. Raw events are deleted after 7 days; only counts remain.
+
+What this means for a visitor's erasure request:
+
+- **After the day of the visit:** nothing stored can be tied to that person any more, and the events themselves leave within 7 days. The counts that stay have no visitor in them.
+- **On the day of the visit:** the link exists only as the key in the gateway's memory, which nobody can read. It ends by itself at midnight UTC, and the operator can end it at once by restarting the gateway.
+- **Everything a site collected:** erasing the project deletes it all.
 
 ## What stays
 

@@ -28,6 +28,7 @@ Contract in `docs/specs/e5-api-pipeline.md` (route normalization, tables, bucket
 
 - The same service, with `UMAMI_DATABASE_URL`, compacts each closed UTC day of Umami's events (`services/rollup/web.go`) into `web_metric_day`, `web_metric_hour` and `web_metric_dimension` (migration `0012_web_aggregates.sql`), marks it in `web_metric_compaction` and only then prunes the raw events. Rules, variables and the upgrade steps in [`docs/umami.md`](../umami.md#web-aggregates-and-event-retention-154-198); why in decision 0019.
 - Aggregates do not expire; they are deleted with the site row (foreign key cascade).
+- `rollup -erase-visitor` (`erase.go`, run by `operator.sh erase-visitor`) erases the visits of a project that contain a value read from stdin, in both databases. It lives here because this is the only service that reaches both. A column the gateway starts filling in Umami must be added to `eraseMatchSQL`.
 - `rollup -check-web` compares the aggregates with the raw events still in Umami. `TestE2EWebParity` (tag `e2e`, CI `compose` job) compares the same SQL with Umami's API.
 
 ## End to end (#36)

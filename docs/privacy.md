@@ -16,7 +16,7 @@ Sections verified directly in the code: 3.1 (`tracker.ts`, `relay.go`), 3.3 (`au
 - **Tenant API calls (API analytics):** only counters and histograms per route, method and status, every minute. Traces, spans and logs are dropped.
 - **Portal users (email, name, hashed password):** these are personal data and live in the `stellytics` database. In this version nobody can sign up or sign in through the portal; accounts exist only when the admin command creates them (section 3.3). The session layer does not store the IP.
 - **Where they would live:** in the region of the VPS and of the S3 backup bucket that the operator chooses; the proof of concept runs in **Brazil** and production moves to an **EU region** in Tranche 1.
-- **Erasure:** two paths can be run in this version: whoever operates the server erases a project, and optionally its owner's account, with `operator.sh erase-project` (#154); and automatic retention deletes individual web events older than 7 days, keeping only daily and hourly counts (section 6). The screens for deleting one's own account and for the operator to erase a project were removed with the signed-in pages (#186); their code remains. There is no command to erase the data of one specific visitor: section 7 explains why, and how such a request is answered.
+- **Erasure:** whoever operates the server has two commands: `operator.sh erase-project` erases a project, and optionally its owner's account (#154), and `operator.sh erase-visitor` erases the visits that contain a value the visitor gives. Besides them, automatic retention deletes individual web events older than 7 days, keeping only daily and hourly counts (section 6). Section 7 explains when a visitor can be found, and how a request is answered. The screens for deleting one's own account and for the operator to erase a project were removed with the signed-in pages (#186); their code remains.
 
 ## 2. Roles (proposal to validate)
 
@@ -116,7 +116,7 @@ The rollup service (`services/rollup`) and the collector have been in `infra/com
 ### 7.1 Position
 
 - **Individual web events are treated as personal data for the 7 days they exist.** They are pseudonymised, not anonymous: each one keeps a session ID valid for one UTC day, the browser, operating system, device class and country, the page path, the referrer, the time and any custom event properties. The daily key is destroyed at midnight UTC, but erasing the key does not by itself make event-level data anonymous ([EDPB Guidelines 01/2025](https://www.edpb.europa.eu/system/files/2025-01/edpb_guidelines_202501_pseudonymisation_en.pdf), paragraph 22, consultation version).
-- **The counts that remain are treated as anonymous.** They hold no row per visitor, and the events behind them are deleted ([Opinion 05/2014](https://ec.europa.eu/justice/article-29/documentation/opinion-recommendation/files/2014/wp216_en.pdf) of the Article 29 Working Party uses the same test: raw data deleted, only aggregates kept). Two limits: a value seen once stays as a count of 1, and referrer domains and custom event names are stored as the site sent them, so a site that puts personal data in an event name keeps it until the project is erased.
+- **The counts that remain are treated as anonymous.** They hold no row per visitor, and the events behind them are deleted ([Opinion 05/2014](https://ec.europa.eu/justice/article-29/documentation/opinion-recommendation/files/2014/wp216_en.pdf) of the Article 29 Working Party uses the same test: raw data deleted, only aggregates kept). Two limits: a value seen once stays as a count of 1, and referrer domains and custom event names are stored as the site sent them, so a site that puts personal data in an event name keeps it until `erase-visitor` is run with that name or the project is erased.
 - **The set of people who can exercise erasure is kept small by design** (RFP 3.2). After the UTC day of a visit, neither the site, the operator nor whoever holds the database can recompute which session was theirs. [GDPR article 11](https://gdpr-info.eu/art-11-gdpr/) covers this case: the controller need not collect more data just to identify someone, and says so to the person when it can.
 
 ### 7.2 Why a visitor cannot be found from who they are
@@ -133,8 +133,15 @@ The rollup service (`services/rollup`) and the collector have been in `infra/com
 The site is the controller and answers the visitor; whoever operates the instance is the processor and helps ([article 28(3)(e)](https://gdpr-info.eu/art-28-gdpr/)). The deadline is one month from receipt ([article 12(3)](https://gdpr-info.eu/art-12-gdpr/)).
 
 1. **The site records the date of the request** and asks only whether the visitor can give a value that appears in the data, such as a page path with their name. It does not ask for an identity document: that would not help to find anything.
-2. **If the visitor gives such a value,** the site passes it to the operator, who deletes the matching rows by hand in the `umami` database (`event_data`, `website_event` and `session`, by `session_id`). There is no screen or command for this, and the procedure has not been rehearsed. Events older than 7 days are already gone.
-3. **If not,** nothing has to be deleted by hand. The site answers within the month that it cannot identify the visitor's events, and why; that individual events are deleted after 7 days; that only counts remain; and that the visitor may complain to a supervisory authority ([article 12(4)](https://gdpr-info.eu/art-12-gdpr/)).
+2. **If the visitor gives such a value,** the site passes it to the operator, who runs:
+
+   ```bash
+   sudo ./operator.sh erase-visitor --slug <slug>         # asks for the value and shows what it found
+   sudo ./operator.sh erase-visitor --slug <slug> --yes   # asks again and erases
+   ```
+
+   It searches that project's events for the value: the page path and the referrer's path (whole segments, so `/profile/maria` also finds `/profile/maria/settings` but not `/profile/mariana`), query parameters and `utm_*` from older script versions, event names and event properties. It deletes **every session that contains it**, with all its events and properties, because a session is one visitor on one UTC day. It also deletes the statistics named after the value (a custom event, a referrer domain or a wallet). The other counts stay, since they hold no visitor. The value is asked for, not passed as an argument, so that it stays out of the shell history; it is never recorded. `audit_log` gets `visitor.erased` with the counts only. Events older than 7 days are already gone.
+3. **If not,** there is nothing to search for. The site answers within the month that it cannot identify the visitor's events, and why; that individual events are deleted after 7 days; that only counts remain; and that the visitor may complain to a supervisory authority ([article 12(4)](https://gdpr-info.eu/art-12-gdpr/)).
 4. **If the visit was today (UTC) and the request cannot wait until midnight,** the operator restarts the gateway (`compose restart ingest-web`), which destroys the day's key at once. Visitors who return that day are counted twice.
 
 Text the site can adapt for step 3:
@@ -150,7 +157,7 @@ Text the site can adapt for step 3:
 | Individual web events and their sessions | Automatic, after 7 days (`services/rollup`, [`umami.md`](umami.md)) | Nobody has to act |
 | Everything a project collected, counts included | `operator.sh erase-project --slug <slug>`: shows what it would erase, and erases only with `--yes`. The sites leave Umami (`DELETE /api/websites/:id`) and their counts leave with the site rows | The operator, at the project's request |
 | The project owner's account | The same command with `--owner-account` | The operator, at the owner's request |
-| One visitor's events, found by a value they give | By hand in the database (section 7.3, step 2) | The operator, at the site's request |
+| One visitor's visits, found by a value they give | `operator.sh erase-visitor --slug <slug>`: shows what it found, and erases only with `--yes` (section 7.3, step 2) | The operator, at the site's request |
 
 Archiving a site (`site.archived_at`) only stops ingestion and takes it off the dashboards; it erases nothing. The screens for deleting one's own account and for the SCF operator to erase a project were removed with the signed-in pages (#186); their functions (`deleteOwnAccount` and `purgeTenantData`, in `src/lib/data/erasure.ts`) and tests remain.
 
@@ -165,7 +172,9 @@ The platform is the controller. In this version accounts exist only when the adm
 ### 7.6 Known limits
 
 - **Backups:** erased data stays in the backups until it leaves the window (`WALG_RETAIN_FULL`, about 7 days with the defaults, section 6). A restore to the latest state replays the erasures; a restore to an earlier point in time brings back what was erased after it, and the steps in [`runbooks/backup-and-restore.md`](runbooks/backup-and-restore.md) erase it again. Restored session IDs are as unrecoverable as live ones, once the secret used before decision 0018 is destroyed.
-- **Interrupted erasure:** the sites leave Umami before the database. If the database part fails, run the command again (a 404 from Umami counts as success).
+- **Erasing a visitor can take other visitors along.** If other people opened the same page (`/profile/maria`), nothing stored tells their visits from Maria's, so all of them go. The command shows how many of the stored visits match before erasing. Today's statistics lose those visits; closed days keep their counts.
+- **What `erase-visitor` does not reach:** a value inside a longer text that is not a path or a query parameter (`"bought by maria"`), and API routes, which hold no web visitor (section 3.2).
+- **Interrupted erasure:** `erase-visitor` can simply be run again. In `erase-project`, the sites leave Umami before the database. If the database part fails, run the command again (a 404 from Umami counts as success).
 - **Projects with more than one member:** today each project has one. If invites are implemented, the rule that deleting the owner erases the project needs review.
 
 ## 8. Jurisdictions: where opt-in is needed
@@ -275,6 +284,8 @@ A lawyer's review of these positions is still advisable before production. It is
 ## 10. Files checked
 
 `services/ingest-web/internal/clientip/clientip.go`, `services/ingest-web/internal/relay/relay.go`, `services/ingest-web/internal/fingerprint/fingerprint.go`, `services/ingest-web/handler.go`, `services/ingest-web/main.go` (logs), `services/ingest-web/e2e/privacy_test.go` (read the header and the IP test), `packages/tracker/src/tracker.ts`, `apps/portal/src/lib/auth.ts`, `apps/portal/src/lib/mail.ts`, `apps/portal/src/lib/db/schema.ts`, `apps/portal/src/lib/data/operator/tenants.ts`, `apps/portal/src/lib/data/erasure.ts`, `apps/portal/scripts/operator.mjs`, `infra/caddy/Caddyfile`, `infra/compose/prod.yaml` (list of services), `docs/decisions.md#0004-hosting-and-backup`, `docs/umami.md`, `docs/specs/e5-api-pipeline.md` and `docs/specs/e2-tenants-and-access-control.md` (passages on retention and removal). On 17 November 2026 (#154): the Umami 3.4.1 source code (`src/app/api/send/route.ts`, `src/lib/crypto.ts`, `src/queries/sql/sessions/createSession.ts`, tag `v3.4.1`) for the `session_id` derivation, and the schema of the `umami` database (tables `session` and `website_event`, checked on a database of that version). On 14 December 2026: `src/lib/detect.ts`, `scripts/build-geo.js`, `prisma/schema.prisma` (model `Session`) and the `createSession` call in `src/app/api/send/route.ts`, tag `v3.4.1`, for geolocation and what the session stores; and `getSalt` in `src/lib/crypto.ts`, the `payload.id` schema in `src/app/api/send/route.ts` and `src/lib/api-key.ts` for decision 0018.
+
+On 15 December 2026, for `erase-visitor`: `services/rollup/erase.go`, its tests, and a rehearsal on a local stack with the real Umami 3.4.1. Two browsers visited a site through the gateway with script v1.7.0, one of them opening `/perfil/josé`; `operator.sh erase-visitor` removed that visit (three events and one property) and left the other, which had opened `/perfil/josefina`. Searching one million events took about one second. It has not been run in production.
 
 On 15 December 2026, for script v1.7.0: `packages/tracker/src/tracker.ts`, `services/rollup/web.go` and migration `0013_keep_aggregates.sql`; and, on a local stack with the real Umami 3.4.1, an event with a host-only referrer (`referrer_domain` filled, no path, no query, no language) and a browser that refused (no request sent on that page or the next).
 

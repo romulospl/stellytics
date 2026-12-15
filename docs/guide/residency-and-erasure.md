@@ -28,7 +28,8 @@ Visitor events are pseudonymised at collection: the session ID depends on a rand
 
 What this means for a visitor's erasure request:
 
-- **After the day of the visit:** nothing stored can be tied to that person any more, and the events themselves leave within 7 days. The counts that stay have no visitor in them.
+- **With a value that appears in the data,** such as the address of a profile page: whoever operates the instance erases the visits that contain it, with a command on the server. Send them the value. If other people opened the same page, their visits are erased too.
+- **After the day of the visit,** with no such value: nothing stored can be tied to that person any more, and the events themselves leave within 7 days. The counts that stay have no visitor in them.
 - **On the day of the visit:** the link exists only as the key in the gateway's memory, which nobody can read. It ends by itself at midnight UTC, and the operator can end it at once by restarting the gateway.
 - **Everything a site collected:** erasing the project deletes it all.
 

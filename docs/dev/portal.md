@@ -68,4 +68,4 @@ Next.js 16 (App Router, `src/proxy.ts` instead of the old `middleware.ts`), Bett
 
 ## Data erasure (#154)
 
-`audit_log` only accepts replacing `actor_user_id` with the `[erased]` marker (migration `0009_erasure.sql`), never DELETE. Account deletion removes the owner's project (Umami sites, metrics, rows) and anonymizes history. The web aggregates go with the site rows, by foreign key cascade. Raw web event retention (7 days) is done by `services/rollup` with `UMAMI_DATABASE_URL`.
+`audit_log` only accepts replacing `actor_user_id` with the `[erased]` marker (migration `0009_erasure.sql`), never DELETE. Account deletion removes the owner's project (Umami sites, metrics, rows) and anonymizes history. The web aggregates go with the site rows, by foreign key cascade. Raw web event retention (7 days) and the erasure of one visitor (`operator.sh erase-visitor`) are done by `services/rollup` with `UMAMI_DATABASE_URL`.

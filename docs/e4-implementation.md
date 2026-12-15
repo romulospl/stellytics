@@ -32,7 +32,7 @@ In addition: the change of each indicator against the previous period of the sam
 
 **Choices:**
 
-- **Periods** fixed in `src/lib/period.ts`: last 24 hours (by hour), 7, 30 and 90 days (by day) and 12 months (by month). The default is 7 days, and any value outside the list in the URL becomes the default. The period ends now and starts at the beginning of a bucket, always in **UTC**, like the other dates in the portal: "Last 7 days" is the 6 previous full days plus today up to now, not exactly 168 hours. It is the same convention as Umami's own periods, and the chart subtitle says the current bucket is included. There is no custom period.
+- **Periods** fixed in `src/lib/period.ts`: last 24 hours (by hour), 7, 30 and 90 days (by day), 12 and 24 months and all time (by month; since decision 0019 the counts do not expire). The default is 7 days, and any value outside the list in the URL becomes the default. The period ends now and starts at the beginning of a bucket, always in **UTC**, like the other dates in the portal: "Last 7 days" is the 6 previous full days plus today up to now, not exactly 168 hours. It is the same convention as Umami's own periods, and the chart subtitle says the current bucket is included. There is no custom period.
 - **Empty buckets:** Umami only returns the buckets with data; the portal fills the others with zero, so the chart has one point per hour, day or month.
 - **The lists count visitors**, not page views: that is what the `y` of `/metrics` counts in Umami 3.4.1. The column is called "Visitors".
 - **Names:** country through `Intl.DisplayNames` (Umami stores the ISO code), browser through a table of Umami's identifiers (`ios` becomes "Safari (iOS)"), with the identifier itself as a fallback.
@@ -100,6 +100,8 @@ The isolation suite gained two cases: the tenant member gets 404 on the global d
 - **Retention of the counts:** they first expired after 25 months; since 15 December 2026 they stay until the project is erased, and so do the hourly and daily API metrics.
 - **Job:** `services/rollup/web.go` compacts, backfills and prunes ([`umami.md`](umami.md#web-aggregates-and-event-retention-154-198)).
 - **Portal:** `src/lib/data/web-metrics.ts` reads the closed days; `stats.ts` and `overview.ts` add the open day from Umami. The tenant dashboard, the operator view, the read API and the public card all go through them.
+- **Reading all of it:** the periods `24m` and `all` (`src/lib/data/history.ts` finds the first day) reach what the 12 months do not.
+- **Erasing a visitor:** `services/rollup/erase.go`, run by `operator.sh erase-visitor` ([`privacy.md`](privacy.md), section 7.3), tested in `erase_test.go` and, on the real Umami schema, by `TestE2EEraseVisitor`.
 - **What changed in the numbers:** the previous period's first, partial day is an estimate; days from before decision 0018 may show more visitors in long periods. The rest matches Umami, checked on the real 3.4.1 by `TestE2EWebParity`.
 - **Tests:** `services/rollup/web_test.go`, `web_e2e_test.go`, `apps/portal/test/web-aggregates.test.ts` and the erasure cases of `isolation.test.ts`.
 

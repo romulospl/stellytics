@@ -129,7 +129,7 @@ Only with the bucket in `WALG_S3_*`; without it none of this exists and the rest
 - **Continuous WAL:** Postgres sends each WAL segment to the bucket through `archive_command`, at most 60 seconds after the write, encrypted on the VPS.
 - **Daily base backup** at 03:00 UTC by `stellytics-backup.timer`, keeping the newest `WALG_RETAIN_FULL` (default 7).
 - **List backups:** `compose exec -u postgres postgres wal-g backup-list`.
-- Restore is tested on every PR by the CI `infra` job (`infra/compose/test/prod-stack-test.sh`), including data written after the base backup.
+- Restore is tested by the CI `infra` job on every PR that changes more than documentation (`infra/compose/test/prod-stack-test.sh`), including data written after the base backup.
 
 ## Restore the database
 
@@ -210,7 +210,7 @@ For a test deploy, or after a handover once the new operator has confirmed their
 - **Rate limits:** Caddy does not limit by IP and the collector does not limit by key; the collector's memory cap is `COLLECTOR_MEM_LIMIT` (default `512m`). The SCF read API limit is in the portal's memory ([ADR 0006](decisions.md#0006-scf-read-api)).
 - **Restore in production:** tested in CI with a local S3, not against the real bucket. Rehearse on a throwaway VPS before you need it.
 - **Umami and Postgres upgrades:** by PR only (images pinned by digest); there is no major Postgres upgrade guide.
-- **Handover:** data migration with `infra/scripts/db-export.sh`, `db-import.sh` and `db-fingerprint.sh`, tested in CI ([#54](https://github.com/romulospl/stellytics/issues/54)).
+- **Handover:** data migration with `infra/scripts/db-export.sh`, `db-import.sh` and `db-fingerprint.sh`, tested in CI by the `migration` job ([#54](https://github.com/romulospl/stellytics/issues/54)).
 
 ## How this guide was checked
 

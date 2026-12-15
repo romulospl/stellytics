@@ -36,7 +36,7 @@ go vet ./...
 go test -race ./...
 ```
 
-Integration tests use a real Postgres, read from `DATABASE_URL` (locally, `postgresql://stellytics:stellytics@localhost:5432/stellytics`). CI runs all of this on every PR.
+Integration tests use a real Postgres, read from `DATABASE_URL` (locally, `postgresql://stellytics:stellytics@localhost:5432/stellytics`). CI runs all of this on every PR, except the Go part when only documentation changes.
 
 Rules the tests must cover:
 

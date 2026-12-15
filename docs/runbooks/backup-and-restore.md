@@ -47,7 +47,7 @@ If the key **leaks**, the response (still **not tested**) is: create a new bucke
 - `wal-g backup-list` shows a recent backup (today's date after `stellytics-backup`).
 - `pg_stat_archiver` with a `last_archived_time` a few minutes old and `failed_count` not growing.
 - After a restore: `docker compose -f prod.yaml ps` all `healthy`, the checks in step 3 ("Check production") of `docs/deploy.md`, signing in to the portal and opening a site's dashboard, and a new `systemctl start stellytics-backup`. Only delete `postgres.before-*` after that.
-- **Rehearsal:** the restore is tested on every PR by the CI `infra` job (`infra/compose/test/prod-stack-test.sh`, with a local S3). Against the real bucket, rehearse on a throwaway VPS before you need it (pending item recorded in `docs/deploy.md`); record the date of the first rehearsal here: **never done**.
+- **Rehearsal:** the restore is tested by the CI `infra` job on every PR that changes more than documentation (`infra/compose/test/prod-stack-test.sh`, with a local S3). Against the real bucket, rehearse on a throwaway VPS before you need it (pending item recorded in `docs/deploy.md`); record the date of the first rehearsal here: **never done**.
 
 ## After a restore: privacy steps
 

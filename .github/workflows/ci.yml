@@ -1,4 +1,6 @@
 # CI: lint, typecheck, tests and build on every push to main and on every PR.
+# The "changes" job skips what a change cannot affect: a documentation-only
+# change runs just "typescript" (it tests the guides in docs/guide).
 # Actions pinned by SHA (comment with the tag), as per ADR 0002.
 # The "ci" job aggregates the others; it is the check to require if main gets branch protection.
 name: ci
@@ -13,9 +15,46 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Also on main: the "changes" job compares with the last green run, so the
+  # newest run covers the commits of the ones it cancels.
+  cancel-in-progress: true
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # last green run on main
+    outputs:
+      code: ${{ steps.areas.outputs.code }}
+      migration: ${{ steps.areas.outputs.migration }}
+      monitoring: ${{ steps.areas.outputs.monitoring }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Changed areas
+        id: areas
+        # Sets pipefail: a failing script must turn this job red, not leave the
+        # outputs empty and skip everything.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # HEAD is the PR merged into its base branch, the first parent.
+            base=$(git rev-parse HEAD^1)
+          else
+            # Not the previous commit: its run may have failed or been cancelled.
+            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty') || base=""
+            if [ -n "$base" ]; then git fetch --quiet --depth=1 origin "$base" || base=""; fi
+          fi
+          echo "base: ${base:-none, running everything}"
+          scripts/ci/changed-areas.sh "$base" | tee -a "$GITHUB_OUTPUT"
+
   node:
     name: typescript
     runs-on: ubuntu-24.04
@@ -56,6 +95,8 @@ jobs:
 
   go:
     name: go
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -111,6 +152,8 @@ jobs:
 
   compose:
     name: compose
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -230,6 +273,8 @@ jobs:
   # encrypted backup and restore.
   infra:
     name: infra
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -249,9 +294,20 @@ jobs:
         run: |
           docker compose build portal ingest-web collector rollup
           infra/compose/test/prod-stack-test.sh
-      # Data migration between operators (#54, RFP §3.4: "full data migration").
+
+  # Data migration between operators (#54, RFP §3.4: "full data migration").
+  migration:
+    name: migration
+    needs: changes
+    if: needs.changes.outputs.migration == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Data migration (logical and physical)
-        run: infra/compose/test/data-migration-test.sh
+        run: |
+          docker compose build portal
+          infra/compose/test/data-migration-test.sh
 
   # External monitoring (#15, ADR 0005): starts Prometheus, blackbox and
   # Alertmanager with the configure.sh configuration and checks the dead-man
@@ -259,6 +315,8 @@ jobs:
   # it comes back.
   monitoring:
     name: monitoring
+    needs: changes
+    if: needs.changes.outputs.monitoring == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -269,9 +327,11 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [node, go, compose, infra, monitoring]
+    needs: [changes, node, go, compose, infra, migration, monitoring]
     runs-on: ubuntu-24.04
     steps:
+      # A skipped job is one that "changes" ruled out; if "changes" itself
+      # fails, its own result turns this red.
       - name: All jobs passed
         run: |
-          [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "false" ]
+          [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "false" ]

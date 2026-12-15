@@ -69,7 +69,7 @@ The E2 spec and ADR 0003 came in together, in commit `75658a7`.
   - `createSite` creates the site in Umami and then writes the row in `site`; if the write fails, it deletes the site in Umami;
   - `getSiteStats` only accepts the portal's site ID and checks that it belongs to the tenant before calling Umami;
   - `findUmamiInconsistencies` points out sites that disappeared from Umami and Umami sites without a link.
-- The CI `compose` job tests the service account against the real Umami on every PR.
+- The CI `compose` job tests the service account against the real Umami on every PR that changes more than documentation.
 
 ### #18: single data access layer
 

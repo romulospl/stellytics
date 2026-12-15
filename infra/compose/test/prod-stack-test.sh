@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Production stack test (#14), locally and in the CI `prod-stack` job.
+# Production stack test (#14), locally and in the CI `infra` job.
 #
 # Starts compose/prod.yaml with a local S3 (test/prod-test.yaml) and checks:
 # 1. Caddy publishes the portal, only the gateway routes and only OTLP; Umami does not leak;

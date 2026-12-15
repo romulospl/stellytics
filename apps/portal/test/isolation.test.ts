@@ -661,6 +661,21 @@ describe("erasure (#154)", () => {
     return sql<{ n: number }[]>`SELECT count(*)::int AS n FROM ${sql(table)} WHERE tenant_id = ${tenantId}`;
   }
 
+  // One row in each web aggregate table (#198); the cascade from the site takes them.
+  async function insertWebAggregates(f: Fixture) {
+    await sql`INSERT INTO web_metric_day VALUES (${f.siteId}, ${f.tenantId}, '2026-01-10', 3, 2, 2, 1, 10)`;
+    await sql`INSERT INTO web_metric_hour VALUES (${f.siteId}, ${f.tenantId}, '2026-01-10T09:00:00Z', 3, 2)`;
+    await sql`INSERT INTO web_metric_dimension VALUES (${f.siteId}, ${f.tenantId}, '2026-01-10', 'country', 'BR', 2)`;
+  }
+
+  async function webAggregateRows(tenantId: string) {
+    const [row] = await sql<{ n: number }[]>`
+      SELECT (SELECT count(*) FROM web_metric_day WHERE tenant_id = ${tenantId})::int
+           + (SELECT count(*) FROM web_metric_hour WHERE tenant_id = ${tenantId})::int
+           + (SELECT count(*) FROM web_metric_dimension WHERE tenant_id = ${tenantId})::int AS n`;
+    return row!.n;
+  }
+
   async function tenantRow(tenantId: string) {
     const [row] = await db
       .select({ status: tenant.status, slug: tenant.slug, statusChangedBy: tenant.statusChangedBy })
@@ -672,6 +687,8 @@ describe("erasure (#154)", () => {
   it("the operator erases the data of a removed project; its row stays", async () => {
     const C = await createFixture("tenant-erasure");
     await insertMetric(C);
+    await insertWebAggregates(C);
+    expect(await webAggregateRows(C.tenantId)).toBe(3);
     expect(await removeTenant(op(), C.tenantId, { reason: "Erasure request" })).toBe("changed");
 
     // Wrong confirmation: error and nothing erased.
@@ -686,6 +703,7 @@ describe("erasure (#154)", () => {
     // The site is gone from Umami and the rows are gone from the database.
     expect(umami.websites.has(C.umamiWebsiteId)).toBe(false);
     expect((await metricRows(C.tenantId, "api_metric_1m"))[0]!.n).toBe(0);
+    expect(await webAggregateRows(C.tenantId)).toBe(0);
     expect(await db.select().from(site).where(eq(site.tenantId, C.tenantId))).toEqual([]);
     expect(await db.select().from(apiService).where(eq(apiService.tenantId, C.tenantId))).toEqual([]);
     expect(await db.select().from(ingestKey).where(eq(ingestKey.tenantId, C.tenantId))).toEqual([]);
@@ -713,12 +731,14 @@ describe("erasure (#154)", () => {
   it("account erasure erases the owner's project and anonymizes the audit_log", async () => {
     const D = await createFixture("tenant-account-erasure");
     await insertMetric(D);
+    await insertWebAggregates(D);
     await deleteOwnAccount(D.userId);
 
     expect(await db.select().from(user).where(eq(user.id, D.userId))).toEqual([]);
     expect(await db.select().from(account).where(eq(account.userId, D.userId))).toEqual([]);
     expect(umami.websites.has(D.umamiWebsiteId)).toBe(false);
     expect((await metricRows(D.tenantId, "api_metric_1m"))[0]!.n).toBe(0);
+    expect(await webAggregateRows(D.tenantId)).toBe(0);
     expect(await db.select().from(site).where(eq(site.tenantId, D.tenantId))).toEqual([]);
     expect(await db.select().from(ingestKey).where(eq(ingestKey.tenantId, D.tenantId))).toEqual([]);
     const row = await tenantRow(D.tenantId);

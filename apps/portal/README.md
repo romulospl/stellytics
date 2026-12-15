@@ -74,6 +74,7 @@ pnpm operator:create --email scf@example.org --name "Name"
 pnpm operator:promote --email person@example.org
 pnpm operator:demote --email person@example.org
 pnpm operator:list
+pnpm operator:erase-project --slug <slug> [--owner-account] [--yes]   # erases a project's data; see the restore runbook
 ```
 
 An operator is not a tenant member (D2): the database rejects putting an operator in a tenant and promoting a member to operator (`drizzle/0003_operator_not_member.sql`). In production the same command runs through `operator.sh` at the repository root.

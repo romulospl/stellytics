@@ -20,6 +20,7 @@
     "operator:invite": "node scripts/operator.mjs invite",
     "operator:uninvite": "node scripts/operator.mjs uninvite",
     "operator:list": "node scripts/operator.mjs list",
+    "operator:erase-project": "node scripts/operator.mjs erase-project",
     "db:seed": "node scripts/seed.mjs",
     "umami:service-account": "node scripts/umami-service-account.mjs"
   },

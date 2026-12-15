@@ -49,6 +49,31 @@ If the key **leaks**, the response (still **not tested**) is: create a new bucke
 - After a restore: `docker compose -f prod.yaml ps` all `healthy`, the checks in step 3 ("Check production") of `docs/deploy.md`, signing in to the portal and opening a site's dashboard, and a new `systemctl start stellytics-backup`. Only delete `postgres.before-*` after that.
 - **Rehearsal:** the restore is tested on every PR by the CI `infra` job (`infra/compose/test/prod-stack-test.sh`, with a local S3). Against the real bucket, rehearse on a throwaway VPS before you need it (pending item recorded in `docs/deploy.md`); record the date of the first rehearsal here: **never done**.
 
+## After a restore: privacy steps
+
+A restore to `LATEST` replays every archived WAL segment, so what was erased before the failure stays erased. A restore **to an earlier point in time** (`TARGET`) brings back whatever was erased after that time. In both cases:
+
+1. **Retention and session trimming run again on their own.** The rollup job starts with the stack and, on its first run (`ROLLUP_INTERVAL`, 15 minutes by default), compacts the closed days the restored database had not compacted yet, deletes the web events older than `UMAMI_RETENTION_DAYS` and blanks the region, city, screen and language of the sessions, and the visitor tokens of past days. Confirm in `compose logs rollup`: `Umami retention finished`, and `Umami sessions trimmed` when there was something to trim.
+2. **Visitor sessions need nothing.** The gateway draws a new daily key at start (decision 0018), and the restored session IDs cannot be recomputed, provided the `UMAMI_APP_SECRET` in use before the cut-over of decision 0018 was destroyed ([secret rotation](secret-rotation.md)).
+3. **Point in time only: erasures made after `TARGET` come back.** Before the restore, while the current database still opens, save the list of what was erased since `TARGET` (run it against the database that is about to be replaced, or against a copy started from `postgres.before-*`):
+
+   ```sql
+   SELECT a.at, a.action, t.slug FROM audit_log a JOIN tenant t ON t.id = a.tenant_id
+   WHERE a.action IN ('tenant.purged', 'account.deleted') AND a.at >= '<TARGET>'
+   ORDER BY a.at;
+   ```
+
+   After the restore, erase each project in that list again, as root, from the repository root. Without `--yes` the command only shows what it would erase:
+
+   ```bash
+   ./operator.sh erase-project --slug <slug>                         # shows what would be erased
+   ./operator.sh erase-project --slug <slug> --yes                   # for a tenant.purged row
+   ./operator.sh erase-project --slug <slug> --owner-account --yes   # for an account.deleted row
+   ```
+
+   It does what "Erase project data" does in the portal (sites in Umami, site, service and key rows, API metrics, web aggregates; the project row stays, as removed) and, with `--owner-account`, also deletes the owner's account, as the owner's own account deletion did. It cannot be undone, and it writes `tenant.purged` (and `account.deleted`) to the `audit_log` with no actor. An `account.deleted` row with no project (a user who had none) has no slug in the list and is **not covered**: delete that account by hand. If the VPS was lost, the list cannot be recovered and this step cannot be done.
+4. **New base backup** right after (`systemctl start stellytics-backup`), as in the restore steps.
+
 ## When to escalate
 
 - `backup-list` empty or with no new backup for more than 2 days and the cause is not credentials or network.
@@ -58,4 +83,4 @@ If the key **leaks**, the response (still **not tested**) is: create a new bucke
 
 ## Not tested
 
-A restore against a real S3 bucket, `journalctl` and the units on a real VPS, `pg_stat_archiver` in the production environment and changing the encryption key.
+The "After a restore: privacy steps" above as a whole: `erase-project` is covered by the portal's tests (`apps/portal/test/operator.test.ts`), but the sequence was not run after a real restore, and the `audit_log` query was not run against a restored database. A restore against a real S3 bucket, `journalctl` and the units on a real VPS, `pg_stat_archiver` in the production environment and changing the encryption key.

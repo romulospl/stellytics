@@ -34,6 +34,7 @@ No response sets a cookie.
 
 - `type` must be `event`, `website` a UUID and `url` cannot be missing.
 - Maximum sizes: `url` and `referrer` 2048 bytes, `title` 500, `hostname` 253, `language` 35, `screen` 16.
+- `title` is accepted, because the published script versions send it, but it is **not relayed** to Umami: no metric uses it and it may carry personal data.
 - **Custom event (#50, ADR 0008):** `payload.name` and `payload.data` are optional. `name`: 1 to 50 characters `[A-Za-z0-9_.:-]`, starting with a letter or digit. `data`: flat object with up to 10 properties, key of up to 40 characters `[A-Za-z0-9_.-]` starting with a letter or digit, value a string (up to 100 bytes), a finite number (literal of up to 32 characters) or a boolean; null, list, nested object and `data` without `name` give `400`. Only these two fields, already validated, are relayed to Umami.
 - The payload relayed to Umami is rebuilt with only these fields. Any other (`id`, `ip`, `userAgent`, `timestamp`...) is dropped, because Umami would let the client change the IP, the UA or the session identity with them.
 - The gateway adds one field of its own, `id`: a visitor token keyed with a random key that exists only in the gateway's memory and changes every UTC day (`internal/dailykey`, [decision 0018](../../docs/decisions.md#0018-daily-random-key-for-the-umami-session-id)). Umami mixes it into the session ID, so a past session ID cannot be recomputed once the day ends. A restart draws a new key: that day's visitors may count twice.

@@ -7,12 +7,16 @@
 // migration 0005; this process only schedules. It exposes GET /healthz, which
 // answers 200 while the last successful run is at most two intervals old.
 //
-// With UMAMI_DATABASE_URL set, the same run also applies the retention of the
-// web events in the umami database (#154): it deletes events and sessions
-// older than UMAMI_RETENTION_DAYS (default 183, about six months). Umami
-// 3.4.1 has no retention setting of its own; this job does the pruning. It
-// also blanks the region and the city of the sessions, keeping only the
-// country (RFP 3.2).
+// With UMAMI_DATABASE_URL set, the same run also compacts each closed UTC day
+// of web events into aggregates in the stellytics database (web.go, #198) and
+// deletes the raw events and sessions older than UMAMI_RETENTION_DAYS
+// (default 7), never those of a day not yet compacted. Umami 3.4.1 has no
+// retention setting of its own; this job does the pruning. It also blanks
+// what the sessions store beyond the RFP's metrics: region, city, screen,
+// language and, once its day ends, the visitor token (decision 0018).
+//
+// rollup -check-web compares the aggregates with the raw events still in Umami
+// and exits with 1 if any day differs.
 package main
 
 import (
@@ -38,15 +42,19 @@ type config struct {
 	ListenAddr  string
 	Interval    time.Duration
 	Lookback    time.Duration
-	// Umami database and retention. Without UMAMI_DATABASE_URL the pruning is
+	// Umami database and retention. Without UMAMI_DATABASE_URL the web part is
 	// off (the rest of the job carries on as normal).
 	UmamiDatabaseURL   string
 	UmamiRetentionDays int
 }
 
-// Default retention of the Umami events, in days: about six months.
-// Value and rationale in docs/umami.md and docs/privacy.md (section 6).
-const defaultUmamiRetentionDays = 183
+// Retention of the raw Umami events, in whole UTC days. Value and rationale in
+// docs/umami.md and docs/privacy.md (section 6). The minimum covers what the
+// portal still reads from them: the last 24 hours and the 24 before.
+const (
+	defaultUmamiRetentionDays = 7
+	minUmamiRetentionDays     = 2
+)
 
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
@@ -77,8 +85,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if v := getenv("UMAMI_RETENTION_DAYS"); v != "" {
 		d, err := strconv.Atoi(v)
-		if err != nil || d < 0 {
-			return c, fmt.Errorf("invalid UMAMI_RETENTION_DAYS: %q", v)
+		if err != nil || d < 0 || (d > 0 && d < minUmamiRetentionDays) {
+			return c, fmt.Errorf("invalid UMAMI_RETENTION_DAYS: %q (0 or at least %d)", v, minUmamiRetentionDays)
 		}
 		c.UmamiRetentionDays = d
 	}
@@ -90,11 +98,15 @@ func loadConfig(getenv func(string) string) (config, error) {
 
 func main() {
 	healthcheck := flag.Bool("healthcheck", false, "queries the local /healthz and exits (for the container healthcheck)")
+	check := flag.Bool("check-web", false, "compares the web aggregates with the raw events still in Umami and exits")
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if *healthcheck {
 		os.Exit(checkHealth(os.Getenv("LISTEN_ADDR")))
+	}
+	if *check {
+		os.Exit(runCheckWeb(log))
 	}
 	if err := run(log); err != nil {
 		log.Error("rollup stopped", "err", err)
@@ -108,35 +120,53 @@ func maintain(ctx context.Context, pool *pgxpool.Pool, lookback time.Duration) e
 	return err
 }
 
-// pruneUmami applies the retention of the web events (#154): it deletes the
-// events older than the retention and then the sessions of the same age that
-// no longer back any event — the session of a visitor who keeps coming back
-// stays, so that its recent events keep their browser, system and location.
-// The Umami 3.4.1 schema has no foreign keys, so the order is only a choice;
-// two runs at the same instant are idempotent. It returns the events and
-// sessions deleted.
-func pruneUmami(ctx context.Context, pool *pgxpool.Pool, days int) (events, sessions int64, err error) {
-	tag, err := pool.Exec(ctx, "DELETE FROM website_event WHERE created_at < now() - make_interval(days => $1)", days)
+// pruneUmami applies the retention of the raw web events (#154, #198): it
+// deletes the events created before the cutoff, with their properties, and
+// then the sessions of the same age that no longer back any event — a session
+// with recent events stays, so that they keep their browser, system and
+// location. The Umami 3.4.1 schema has no foreign keys, so the order is only a
+// choice; two runs at the same instant are idempotent. It returns the events
+// and sessions deleted.
+func pruneUmami(ctx context.Context, pool *pgxpool.Pool, before time.Time) (events, sessions int64, err error) {
+	for _, table := range []string{"event_data", "revenue"} {
+		if _, err := pool.Exec(ctx, "DELETE FROM "+table+" WHERE created_at < $1", before); err != nil {
+			return 0, 0, fmt.Errorf("%s: %w", table, err)
+		}
+	}
+	tag, err := pool.Exec(ctx, "DELETE FROM website_event WHERE created_at < $1", before)
 	if err != nil {
 		return 0, 0, fmt.Errorf("website_event: %w", err)
 	}
 	events = tag.RowsAffected()
 	tag, err = pool.Exec(ctx, `DELETE FROM session s
-		WHERE s.created_at < now() - make_interval(days => $1)
-		  AND NOT EXISTS (SELECT 1 FROM website_event e WHERE e.session_id = s.session_id)`, days)
+		WHERE s.created_at < $1
+		  AND NOT EXISTS (SELECT 1 FROM website_event e WHERE e.session_id = s.session_id)`, before)
 	if err != nil {
 		return events, 0, fmt.Errorf("session: %w", err)
 	}
 	return events, tag.RowsAffected(), nil
 }
 
-// clearUmamiLocation blanks the region and the city that Umami 3.4.1 stores in
-// each session (it geolocates the truncated IP down to the city). RFP 3.2 asks
-// for geography at country level only, and the portal reads only `country`, so
-// the finer location is dropped on every run. It returns the sessions changed.
-func clearUmamiLocation(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
-	tag, err := pool.Exec(ctx, `UPDATE session SET region = NULL, city = NULL
-		WHERE region IS NOT NULL OR city IS NOT NULL`)
+// trimUmamiSessions blanks what Umami 3.4.1 stores in each session beyond what
+// the RFP's metrics need (decision 0018; RFP 3.2 asks for country-level
+// geography and device and browser breakdowns):
+//
+//   - region and city: Umami geolocates the truncated IP down to the city;
+//   - screen and language: read by no dashboard (the device class is its own
+//     column, filled when the session is created);
+//   - distinct_id: the gateway's visitor token of the day. It is kept while its
+//     UTC day lasts and blanked afterwards, when it no longer means anything.
+//
+// Umami only writes these columns when it creates the session (insert ... on
+// conflict do nothing) and never reads them back to accept an event, so
+// blanking them does not change how later events are grouped. It returns the
+// sessions changed; a second run changes nothing.
+func trimUmamiSessions(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	tag, err := pool.Exec(ctx, `UPDATE session SET
+			region = NULL, city = NULL, screen = NULL, language = NULL,
+			distinct_id = CASE WHEN created_at < date_trunc('day', now(), 'UTC') THEN NULL ELSE distinct_id END
+		WHERE region IS NOT NULL OR city IS NOT NULL OR screen IS NOT NULL OR language IS NOT NULL
+		   OR (distinct_id IS NOT NULL AND created_at < date_trunc('day', now(), 'UTC'))`)
 	if err != nil {
 		return 0, fmt.Errorf("session: %w", err)
 	}
@@ -157,17 +187,16 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	// Pool of the umami database, only when the retention is on.
 	var umamiPool *pgxpool.Pool
-	if cfg.UmamiDatabaseURL != "" && cfg.UmamiRetentionDays > 0 {
+	if cfg.UmamiDatabaseURL != "" {
 		umamiPool, err = pgxpool.New(ctx, cfg.UmamiDatabaseURL)
 		if err != nil {
 			return fmt.Errorf("UMAMI_DATABASE_URL: %w", err)
 		}
 		defer umamiPool.Close()
-		log.Info("Umami retention running", "days", cfg.UmamiRetentionDays)
+		log.Info("web aggregates running", "raw_retention_days", cfg.UmamiRetentionDays)
 	} else {
-		log.Info("Umami retention off")
+		log.Info("web aggregates and Umami retention off")
 	}
 
 	var lastOK atomic.Int64
@@ -185,6 +214,7 @@ func run(log *slog.Logger) error {
 	defer srv.Close()
 
 	log.Info("rollup running", "interval", cfg.Interval.String(), "lookback", cfg.Lookback.String())
+	webFailed := false
 	for {
 		start := time.Now()
 		runCtx, cancel := context.WithTimeout(ctx, cfg.Interval)
@@ -192,27 +222,29 @@ func run(log *slog.Logger) error {
 		cancel()
 		if err != nil {
 			log.Error("run failed", "err", err)
-		} else {
+		} else if !webFailed {
+			// Before the web part, whose first run may take long (backfill).
+			lastOK.Store(time.Now().UnixNano())
+		}
+		if err == nil && umamiPool != nil {
+			// A web failure also counts as a failed run, so /healthz turns red if
+			// it lasts: meanwhile raw events stay longer than the retention says.
+			webCtx, webCancel := context.WithTimeout(ctx, cfg.Interval)
+			if err = maintainWeb(webCtx, log, pool, umamiPool, cfg.UmamiRetentionDays, time.Now()); err != nil {
+				log.Error("web run failed", "err", err)
+			}
+			webFailed = err != nil
+			trimmed, trimErr := trimUmamiSessions(webCtx, umamiPool)
+			webCancel()
+			if trimErr != nil {
+				log.Error("Umami session trimming failed", "err", trimErr)
+			} else if trimmed > 0 {
+				log.Info("Umami sessions trimmed", "sessions", trimmed)
+			}
+		}
+		if err == nil {
 			lastOK.Store(time.Now().UnixNano())
 			log.Info("run finished", "duration", time.Since(start).String())
-			if umamiPool != nil {
-				umamiCtx, umamiCancel := context.WithTimeout(ctx, cfg.Interval)
-				events, sessions, umamiErr := pruneUmami(umamiCtx, umamiPool, cfg.UmamiRetentionDays)
-				umamiCancel()
-				if umamiErr != nil {
-					log.Error("Umami retention failed", "err", umamiErr)
-				} else {
-					log.Info("Umami retention finished", "events", events, "sessions", sessions)
-				}
-				locCtx, locCancel := context.WithTimeout(ctx, cfg.Interval)
-				cleared, locErr := clearUmamiLocation(locCtx, umamiPool)
-				locCancel()
-				if locErr != nil {
-					log.Error("Umami location clearing failed", "err", locErr)
-				} else if cleared > 0 {
-					log.Info("Umami location cleared", "sessions", cleared)
-				}
-			}
 		}
 		next := time.NewTimer(nextRun(cfg.Interval, err != nil))
 		select {
@@ -225,6 +257,43 @@ func run(log *slog.Logger) error {
 		case <-next.C:
 		}
 	}
+}
+
+// runCheckWeb is the -check-web command.
+func runCheckWeb(log *slog.Logger) int {
+	cfg, err := loadConfig(os.Getenv)
+	if err == nil && cfg.UmamiDatabaseURL == "" {
+		err = errors.New("UMAMI_DATABASE_URL is empty")
+	}
+	if err != nil {
+		log.Error("web check", "err", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Error("DATABASE_URL", "err", err)
+		return 1
+	}
+	defer pool.Close()
+	umami, err := pgxpool.New(ctx, cfg.UmamiDatabaseURL)
+	if err != nil {
+		log.Error("UMAMI_DATABASE_URL", "err", err)
+		return 1
+	}
+	defer umami.Close()
+	checked, differ, err := checkWeb(ctx, pool, umami)
+	if err != nil {
+		log.Error("web check", "err", err)
+		return 1
+	}
+	if len(differ) > 0 {
+		log.Error("web aggregates differ from the raw events", "checked", checked, "days", differ)
+		return 1
+	}
+	log.Info("web aggregates match the raw events", "days", checked)
+	return 0
 }
 
 // retryDelay is the wait after a run that failed.

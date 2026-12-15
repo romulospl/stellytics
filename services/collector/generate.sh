@@ -9,7 +9,7 @@
 # is committed.
 set -eu
 
-OCB_VERSION=v0.164.0
+OCB_VERSION=v0.165.0
 out=collector/cmd/stellytics-collector
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

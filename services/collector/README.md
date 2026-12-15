@@ -29,7 +29,7 @@ Every OTLP request needs `Authorization: Bearer ntf_<prefix>_<secret>` (E2 spec,
 
 ## Generated code
 
-The manifest is [`builder-config.yaml`](builder-config.yaml), with the core components of Collector v0.164.0 (core v1.70.0) and ours. The OCB always creates its own `go.mod`. Since ADR 0002 asks for a single Go module in `services/`, [`generate.sh`](generate.sh) generates into a temporary folder and copies only the `.go` files to `cmd/stellytics-collector`. After changing the manifest or the OCB version:
+The manifest is [`builder-config.yaml`](builder-config.yaml), with the core components of Collector v0.165.0 (core v1.71.0) and ours. The OCB always creates its own `go.mod`. Since ADR 0002 asks for a single Go module in `services/`, [`generate.sh`](generate.sh) generates into a temporary folder and copies only the `.go` files to `cmd/stellytics-collector`. After changing the manifest or the OCB version:
 
 ```bash
 cd services && collector/generate.sh && go mod tidy

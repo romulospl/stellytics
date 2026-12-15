@@ -6,6 +6,7 @@
 // drizzle/0002_ingest_views.sql.
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -156,8 +157,101 @@ export const site = pgTable(
     // An archived site stops receiving events and disappears from the dashboards.
     archivedAt: timestamp("archived_at", { withTimezone: true }),
   },
-  (t) => [unique("site_tenant_id_domain_key").on(t.tenantId, t.domain)],
+  (t) => [
+    unique("site_tenant_id_domain_key").on(t.tenantId, t.domain),
+    // Target of the composite foreign keys of the web aggregates.
+    unique("site_id_tenant_id_key").on(t.id, t.tenantId),
+  ],
 );
+
+// Web aggregates (#198, decision 0019). services/rollup computes them from
+// Umami's raw events once each UTC day has ended; the portal reads them in
+// src/lib/data/web-metrics.ts. They hold counts only: no visitor or session
+// ID, IP, User-Agent or page URL. The composite foreign key guarantees that
+// the tenant is the site's, and its cascade erases the aggregates whenever the
+// site row is deleted (project erasure, #154).
+const webMetricKey = {
+  siteId: uuid("site_id").notNull(),
+  tenantId: uuid("tenant_id").notNull(),
+};
+const count = (name: string) => bigint(name, { mode: "number" }).notNull();
+
+// Same meaning as Umami's /stats for that day.
+export const webMetricDay = pgTable(
+  "web_metric_day",
+  {
+    ...webMetricKey,
+    day: date("day").notNull(),
+    pageviews: count("pageviews"),
+    visitors: count("visitors"),
+    visits: count("visits"),
+    bounces: count("bounces"),
+    // Seconds, summed over the day's visits.
+    totaltime: count("totaltime"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.day] }),
+    foreignKey({
+      name: "web_metric_day_site_fk",
+      columns: [t.siteId, t.tenantId],
+      foreignColumns: [site.id, site.tenantId],
+    }).onDelete("cascade"),
+  ],
+);
+
+// Same meaning as Umami's /pageviews by hour. Visitors are distinct within the
+// hour, so they do not add up to the day's.
+export const webMetricHour = pgTable(
+  "web_metric_hour",
+  {
+    ...webMetricKey,
+    hour: timestamp("hour", { withTimezone: true }).notNull(),
+    pageviews: count("pageviews"),
+    visitors: count("visitors"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.hour] }),
+    foreignKey({
+      name: "web_metric_hour_site_fk",
+      columns: [t.siteId, t.tenantId],
+      foreignColumns: [site.id, site.tenantId],
+    }).onDelete("cascade"),
+  ],
+);
+
+// Same meaning as Umami's /metrics: `count` is visitors for referrer, country,
+// device and browser, and events for event (name) and wallet (module selected).
+export const webMetricDimension = pgTable(
+  "web_metric_dimension",
+  {
+    ...webMetricKey,
+    day: date("day").notNull(),
+    dimension: text("dimension").notNull(),
+    value: text("value").notNull(),
+    count: count("count"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.siteId, t.day, t.dimension, t.value] }),
+    foreignKey({
+      name: "web_metric_dimension_site_fk",
+      columns: [t.siteId, t.tenantId],
+      foreignColumns: [site.id, site.tenantId],
+    }).onDelete("cascade"),
+    check(
+      "web_metric_dimension_name",
+      sql`${t.dimension} in ('referrer', 'country', 'device', 'browser', 'event', 'wallet')`,
+    ),
+  ],
+);
+
+// Days already compacted, for every site at once. The job goes day by day
+// without gaps, so everything up to the latest day is in the aggregates: the
+// portal reads later days from Umami, and the job never deletes their raw
+// events.
+export const webMetricCompaction = pgTable("web_metric_compaction", {
+  day: date("day").primaryKey(),
+  compactedAt: timestamp("compacted_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const apiService = pgTable(
   "api_service",

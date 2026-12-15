@@ -2,6 +2,8 @@
 // seed and global view, against the DATABASE_URL Postgres.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
 import { eq, inArray, like } from "drizzle-orm";
@@ -20,7 +22,7 @@ import {
 } from "@/lib/data/operator/tenants";
 import { db, sql } from "@/lib/db";
 import { runMigrations } from "@/lib/db/migrate";
-import { apiService, auditLog, ingestKey, session, tenant, tenantMember, user } from "@/lib/db/schema";
+import { apiService, auditLog, ingestKey, session, site, tenant, tenantMember, user } from "@/lib/db/schema";
 
 const run = promisify(execFile);
 const SCRIPTS = path.join(import.meta.dirname, "..", "scripts");
@@ -69,6 +71,7 @@ async function cleanup() {
   if (ids.length > 0) {
     await db.delete(ingestKey).where(inArray(ingestKey.tenantId, ids));
     await db.delete(apiService).where(inArray(apiService.tenantId, ids));
+    await db.delete(site).where(inArray(site.tenantId, ids));
     await db.delete(tenantMember).where(inArray(tenantMember.tenantId, ids));
     await db.delete(tenant).where(inArray(tenant.id, ids));
   }
@@ -176,6 +179,138 @@ describe("admin command", () => {
     // The --role option no longer exists: the script rejects the argument.
     expect(result.code).not.toBe(0);
     expect(await db.select().from(user).where(eq(user.email, email))).toEqual([]);
+  });
+});
+
+// erase-project: the script's copy of "Erase project data" (#154), used to
+// erase again after a restore to a point in time (backup-and-restore runbook).
+describe("admin command: erase-project", () => {
+  // A project with an owner, one site, one service and one API metric point.
+  async function createProject() {
+    const t = await createTenant();
+    const owner = await createUser();
+    await db.insert(tenantMember).values({ tenantId: t.id, userId: owner.id, role: "owner" });
+    const umamiWebsiteId = randomUUID();
+    const [s] = await db
+      .insert(site)
+      .values({ tenantId: t.id, name: "Site", domain: `${t.slug}.example`, umamiWebsiteId })
+      .returning();
+    await sql`INSERT INTO web_metric_day VALUES (${s!.id}, ${t.id}, '2026-01-10', 3, 2, 2, 1, 10)`;
+    const [service] = await db.insert(apiService).values({ tenantId: t.id, name: "api" }).returning();
+    await sql`
+      INSERT INTO api_metric_1m (bucket_start, tenant_id, api_service_id, route, method, status_code,
+                                 request_count, duration_sum, duration_buckets)
+      VALUES (${new Date().toISOString()}, ${t.id}, ${service!.id}, '/r', 'GET', 200, 3, 0.3,
+              '{0,0,0,3,0,0,0,0,0,0,0,0,0,0,0}'::bigint[])`;
+    return { tenant: t, owner, umamiWebsiteId };
+  }
+
+  async function left(tenantId: string) {
+    const [metrics] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM api_metric_1m WHERE tenant_id = ${tenantId}`;
+    const [web] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM web_metric_day WHERE tenant_id = ${tenantId}`;
+    return {
+      sites: (await db.select().from(site).where(eq(site.tenantId, tenantId))).length,
+      services: (await db.select().from(apiService).where(eq(apiService.tenantId, tenantId))).length,
+      metrics: metrics!.n,
+      webDays: web!.n,
+    };
+  }
+
+  // Umami stand-in: records the requests and answers `status` to all of them.
+  async function fakeUmami(status = 200) {
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(`${req.method} ${req.url} ${req.headers.authorization}`);
+      res.writeHead(status, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const env = { UMAMI_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, UMAMI_API_KEY: "umami_test" };
+    return { requests, env, close: () => new Promise((resolve) => server.close(resolve)) };
+  }
+
+  it("without --yes it shows what would be erased and erases nothing", async () => {
+    const p = await createProject();
+    const umami = await fakeUmami();
+    try {
+      const result = await script("operator.mjs", ["erase-project", "--slug", p.tenant.slug], umami.env);
+      expect(result).toMatchObject({ code: 0 });
+      expect(result.out).toContain("1 site(s)");
+      expect(result.out).toContain("Nothing was erased");
+      expect(umami.requests).toEqual([]);
+      expect(await left(p.tenant.id)).toEqual({ sites: 1, services: 1, metrics: 1, webDays: 1 });
+    } finally {
+      await umami.close();
+    }
+  });
+
+  it("with --yes it erases the sites in Umami and the data, keeps the project row as removed and records it", async () => {
+    const p = await createProject();
+    const umami = await fakeUmami();
+    try {
+      const result = await script("operator.mjs", ["erase-project", "--slug", p.tenant.slug, "--yes"], umami.env);
+      expect(result).toMatchObject({ code: 0 });
+      expect(umami.requests).toEqual([`DELETE /api/websites/${p.umamiWebsiteId} Bearer umami_test`]);
+      expect(result.out).not.toContain("umami_test");
+    } finally {
+      await umami.close();
+    }
+    expect(await left(p.tenant.id)).toEqual({ sites: 0, services: 0, metrics: 0, webDays: 0 });
+    const [row] = await db.select().from(tenant).where(eq(tenant.id, p.tenant.id));
+    expect(row).toMatchObject({ status: "removed", statusChangedBy: null });
+    expect(row!.statusReason).toContain("administration script");
+    const entries = await db.select().from(auditLog).where(eq(auditLog.tenantId, p.tenant.id));
+    // Null actor: the action came from the admin command.
+    expect(entries).toMatchObject([{ action: "tenant.purged", actorUserId: null, details: { sites: 1 } }]);
+    // Without --owner-account the owner's account stays.
+    expect(await db.select().from(user).where(eq(user.id, p.owner.id))).toHaveLength(1);
+  });
+
+  it("with --owner-account it also deletes the owner's account and anonymizes the record", async () => {
+    const p = await createProject();
+    const umami = await fakeUmami(404); // the site already left Umami: counts as success
+    try {
+      const result = await script(
+        "operator.mjs",
+        ["erase-project", "--slug", p.tenant.slug, "--owner-account", "--yes"],
+        umami.env,
+      );
+      expect(result).toMatchObject({ code: 0 });
+      expect(result.out).not.toContain(p.owner.email);
+    } finally {
+      await umami.close();
+    }
+    expect(await left(p.tenant.id)).toEqual({ sites: 0, services: 0, metrics: 0, webDays: 0 });
+    expect(await db.select().from(user).where(eq(user.id, p.owner.id))).toEqual([]);
+    expect(await db.select().from(tenantMember).where(eq(tenantMember.tenantId, p.tenant.id))).toEqual([]);
+    const entries = await db.select().from(auditLog).where(eq(auditLog.tenantId, p.tenant.id));
+    expect(entries.map((e) => [e.action, e.actorUserId]).sort()).toEqual([
+      ["account.deleted", "[erased]"],
+      ["tenant.purged", null],
+    ]);
+  });
+
+  it("refuses before erasing anything when Umami fails or is not configured", async () => {
+    const p = await createProject();
+    const umami = await fakeUmami(500);
+    try {
+      const failed = await script("operator.mjs", ["erase-project", "--slug", p.tenant.slug, "--yes"], umami.env);
+      expect(failed.code).toBe(1);
+      expect(failed.out).toContain("Umami answered 500");
+    } finally {
+      await umami.close();
+    }
+    const unset = await script("operator.mjs", ["erase-project", "--slug", p.tenant.slug, "--yes"], { UMAMI_URL: "" });
+    expect(unset.code).toBe(1);
+    expect(unset.out).toContain("UMAMI_URL and UMAMI_API_KEY");
+    expect(await left(p.tenant.id)).toEqual({ sites: 1, services: 1, metrics: 1, webDays: 1 });
+    expect(await db.select().from(auditLog).where(eq(auditLog.tenantId, p.tenant.id))).toEqual([]);
+  });
+
+  it("refuses an unknown slug and a missing --slug", async () => {
+    const unknown = await script("operator.mjs", ["erase-project", "--slug", `${SLUG}missing`, "--yes"]);
+    expect(unknown).toMatchObject({ code: 1 });
+    expect(unknown.out).toContain("No project with the slug");
+    expect(await script("operator.mjs", ["erase-project"])).toMatchObject({ code: 1 });
   });
 });
 

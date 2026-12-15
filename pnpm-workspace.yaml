@@ -5,3 +5,11 @@ packages:
 
 # Only installs versions published at least 14 days ago (in minutes), as per ADR 0002.
 minimumReleaseAge: 20160
+
+# Security fixes in transitive dependencies (CONTRIBUTING.md, Dependencies).
+# Remove each one when the package that pulls it in asks for a fixed version.
+overrides:
+  # GHSA-37g9-w4hg-h9qr (high), through happy-dom.
+  "ws@>=8.0.0 <8.23.0": 8.23.0
+  # GHSA-hrxw-jjj6-2g2j (high), through mermaid.
+  "dompurify@<3.5.0": 3.5.0

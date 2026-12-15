@@ -254,6 +254,10 @@ func (c *Client) Send(ctx context.Context, ev Event, userAgent string, truncated
 		ID string `json:"id,omitempty"`
 	}
 	out := sent{Payload: ev.Payload}
+	// The page title is not relayed: no RFP metric uses it, and it is text the
+	// tenant's page defines, which may carry personal data (a person's name in
+	// a profile page, for example). The script still sends it; it stops here.
+	out.Title = ""
 	if c.token != nil {
 		out.ID = c.token(ev.Payload.Website, truncatedIP, userAgent)
 	}

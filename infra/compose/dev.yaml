@@ -37,6 +37,10 @@ services:
       DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:-umami}@postgres:5432/umami
       APP_SECRET: ${UMAMI_APP_SECRET:-dev-only-umami-app-secret}
       DISABLE_TELEMETRY: "1"
+      # Second layer under the gateway's daily visitor token (decision 0018): if
+      # the token were ever missing, sessions would still be split per UTC day
+      # instead of per month. It is not random, so it does not replace the token.
+      SALT_ROTATION: day
       # Client IP, already truncated by the gateway.
       CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-x-stellytics-client-ip}
     depends_on:
@@ -191,7 +195,8 @@ services:
       start_period: 5s
     restart: unless-stopped
 
-  # Rollup 1m -> 1h -> 1d and retention of the API metrics (#34).
+  # Rollup 1m -> 1h -> 1d and retention of the API metrics (#34); web aggregates
+  # and retention of the raw web events in Umami (#198).
   rollup:
     build:
       context: ../..
@@ -202,11 +207,11 @@ services:
       DATABASE_URL: postgresql://stellytics:${STELLYTICS_DB_PASSWORD:-stellytics}@postgres:5432/stellytics
       ROLLUP_INTERVAL: ${ROLLUP_INTERVAL:-15m}
       ROLLUP_LOOKBACK: ${ROLLUP_LOOKBACK:-48h}
-      # Retention of the web events in Umami (#154): the same job deletes events and
-      # sessions older than UMAMI_RETENTION_DAYS (default, about six
-      # months). Without UMAMI_DATABASE_URL the pruning stays off.
+      # Web aggregates (#198): the same job compacts each closed day of Umami's
+      # events and then deletes the raw ones older than UMAMI_RETENTION_DAYS
+      # (docs/umami.md). Without UMAMI_DATABASE_URL both stay off.
       UMAMI_DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:-umami}@postgres:5432/umami
-      UMAMI_RETENTION_DAYS: ${UMAMI_RETENTION_DAYS:-183}
+      UMAMI_RETENTION_DAYS: ${UMAMI_RETENTION_DAYS:-7}
     depends_on:
       postgres:
         condition: service_healthy

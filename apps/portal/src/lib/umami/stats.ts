@@ -2,9 +2,13 @@ import "server-only";
 import type { TenantContext, TenantReadContext } from "../access";
 import type { Period } from "../period";
 import { getSite } from "../data/sites";
+import { liveFrom, readTenantWebAggregates, type WebDimension } from "../data/web-metrics";
 import {
+  addTotals,
   type Breakdown,
   BREAKDOWNS,
+  MERGE_LIMIT,
+  mergePoints,
   type Point,
   readBreakdown,
   readEvents,
@@ -22,6 +26,12 @@ export type { Breakdown, SiteStats, Totals };
 // Web statistics read. Takes the portal's site ID, never Umami's: the Umami
 // ID is only obtained after checking that the site belongs to the context's
 // tenant (ADR 0003). Another tenant's site returns null without calling Umami.
+//
+// Since #198 Umami keeps the raw events for a few days only: the dashboard
+// reads the closed days from the aggregates (src/lib/data/web-metrics.ts) and
+// only the rest of the period from Umami.
+
+// Straight from Umami, so limited to its raw retention.
 
 export async function getSiteStats(
   ctx: TenantContext,
@@ -76,6 +86,8 @@ export async function getSiteDashboard(
   const found = await getSite(ctx, siteId);
   if (!found) return null;
   const id = found.umamiWebsiteId;
+  const live = await liveFrom(period);
+  if (live) return mergedDashboard(ctx, found, period, live);
   const [stats, series, events, walletValues, ...lists] = await Promise.all([
     readStats(id, period),
     readSeries(id, period),
@@ -107,6 +119,68 @@ export async function getSiteDashboard(
     events: eventCounts.slice(0, TOP_LIMIT),
     wallets: {
       selections: walletValues.slice(0, TOP_LIMIT).map((v) => ({ name: v.value, count: Number(v.total) })),
+      disconnects: eventCounts.find((e) => e.name === WALLET_DISCONNECTED)?.count ?? 0,
+    },
+  };
+}
+
+// The same dashboard with the days before `live` from the aggregates and the
+// rest from Umami, added up.
+async function mergedDashboard(
+  ctx: TenantReadContext,
+  site: { id: string; umamiWebsiteId: string },
+  period: Period,
+  live: Date,
+): Promise<SiteDashboard> {
+  const id = site.umamiWebsiteId;
+  // By day even in a monthly period: each day goes to its bucket below.
+  const rest: Period = { ...period, startAt: live, unit: "day" };
+  const [aggregates, stats, series, events, walletValues, ...lists] = await Promise.all([
+    readTenantWebAggregates(ctx, [site.id], period, live),
+    readStats(id, rest),
+    readSeries(id, rest),
+    readEvents(id, rest, MERGE_LIMIT),
+    readEventValues(id, rest, WALLET_SELECTED, "wallet"),
+    ...BREAKDOWNS.map((type) => readBreakdown(id, type, rest, MERGE_LIMIT)),
+  ]);
+  const closed = aggregates.get(site.id)!;
+  const merged = (dimension: WebDimension, points: Point[]) =>
+    mergePoints([
+      closed.dimensions.filter((d) => d.dimension === dimension).map((d) => ({ x: d.value, y: d.count })),
+      points,
+    ]).map((p) => ({ name: p.x ?? "", count: p.y }));
+
+  const points = period.buckets.map((at) => ({ at, pageviews: 0, visitors: 0 }));
+  const add = (at: number, key: "pageviews" | "visitors", n: number) => {
+    const bucket = points.findLast((p) => p.at.getTime() <= at);
+    if (bucket) bucket[key] += n;
+  };
+  for (const day of closed.days) {
+    add(day.at.getTime(), "pageviews", day.pageviews);
+    add(day.at.getTime(), "visitors", day.visitors);
+  }
+  for (const p of series.pageviews) add(Date.parse(p.x ?? ""), "pageviews", Number(p.y));
+  for (const p of series.sessions) add(Date.parse(p.x ?? ""), "visitors", Number(p.y));
+
+  const eventCounts = merged("event", events);
+  return {
+    totals: addTotals(closed.totals, stats),
+    previous: closed.previous,
+    series: points,
+    breakdowns: Object.fromEntries(
+      BREAKDOWNS.map((type, i) => [
+        type,
+        merged(type, lists[i]!)
+          .slice(0, TOP_LIMIT)
+          .map(({ name, count }) => ({ name, visitors: count })),
+      ]),
+    ) as Record<Breakdown, RankedItem[]>,
+    events: eventCounts.slice(0, TOP_LIMIT),
+    wallets: {
+      selections: merged(
+        "wallet",
+        walletValues.map((v) => ({ x: v.value, y: Number(v.total) })),
+      ).slice(0, TOP_LIMIT),
       disconnects: eventCounts.find((e) => e.name === WALLET_DISCONNECTED)?.count ?? 0,
     },
   };

@@ -133,3 +133,30 @@ func TestSendVisitorToken(t *testing.T) {
 		t.Errorf("token called with %v, want %v", args, want)
 	}
 }
+
+// The page title is accepted from the script but never relayed to Umami.
+func TestSendDropsTitle(t *testing.T) {
+	var got struct {
+		Payload map[string]any `json:"payload"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+	base, _ := url.Parse(srv.URL)
+	ev, err := Decode(strings.NewReader(`{"type":"event","payload":{"website":"6f1c2b9e-3a4d-4c8e-9f00-1234567890ab",` +
+		`"url":"/profile","title":"Maria Silva - profile","language":"pt-BR"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(base, "x-stellytics-client-ip", srv.Client())
+	if err := c.Send(context.Background(), ev, "ua", netip.MustParseAddr("203.0.113.0")); err != nil {
+		t.Fatal(err)
+	}
+	if title, ok := got.Payload["title"]; ok {
+		t.Errorf("title relayed to Umami: %v", title)
+	}
+	if got.Payload["url"] != "/profile" || got.Payload["language"] != "pt-BR" {
+		t.Errorf("the other fields must be kept: %v", got.Payload)
+	}
+}

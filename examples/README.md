@@ -9,7 +9,7 @@ Reference integrations, also used in the end-to-end tests. Each example is its o
 | [`nextjs-ssr/`](nextjs-ssr/) | Next.js 16 (App Router) with SSR: the tag ships in the server HTML, and navigation through `<Link>` counts as a page view |
 | [`wallet-dapp/`](wallet-dapp/) | Testnet dApp with the real Stellar Wallets Kit: custom events (`stellytics.event`) and the wallet adapter line (`stellytics.wallets`), without sending an address (#50, ADR 0015) |
 | [`api-backend/`](api-backend/) | HTTP backend with OpenTelemetry and a dual-export guide (SDK and OTel Collector) for the stellytics collector (#35) |
-| [`e2e/`](e2e/) | Playwright: opens the web examples in Chromium and checks page views, custom events and wallets in the Umami database (#27, #50) |
+| [`e2e/`](e2e/) | Playwright: opens the web examples in Chromium and checks page views, the opt-out, custom events and wallets in the Umami database (#27, #50) |
 
 ## Installing the script (snippets for the onboarding guide)
 
@@ -22,8 +22,8 @@ In the `<head>` of every page (in an SPA, only in `index.html`):
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.6.0/n.js"
-  integrity="sha384-cAxHFzNxpJfof+rLRpDVRPPpZZk3btq/2AV2cCsbaDEZGntOrfxIIZX4L9+LW8qp"
+  src="https://<gateway>/s/v1.7.0/n.js"
+  integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>
@@ -39,8 +39,8 @@ In `app/layout.tsx`, inside `<head>`:
 <head>
   <script
     defer
-    src="https://<gateway>/s/v1.6.0/n.js"
-    integrity="sha384-cAxHFzNxpJfof+rLRpDVRPPpZZk3btq/2AV2cCsbaDEZGntOrfxIIZX4L9+LW8qp"
+    src="https://<gateway>/s/v1.7.0/n.js"
+    integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
     crossOrigin="anonymous"
     data-site="<website-id>"
   />
@@ -52,7 +52,7 @@ The tag goes into the HTML the server generates, and navigation through `<Link>`
 ### Requirements
 
 - **HTTPS:** the JS execution proof uses `crypto.subtle`, which the browser only provides on HTTPS or `localhost`. On a plain HTTP page, the script does not send events.
-- **No cookie:** the script stores no cookie or storage, and the IP is truncated at the gateway. Some countries still ask for consent or an opt-out: see [where opt-in is needed](../docs/privacy.md#8-jurisdictions-where-opt-in-is-needed).
+- **No cookie:** the script stores no cookie and no identifier, only the visitor's choice after they make it, and the IP is truncated at the gateway. `static-html` has the button to refuse. Some countries still ask for consent or an opt-out: see [where opt-in is needed](../docs/privacy.md#8-jurisdictions-where-opt-in-is-needed).
 - **To change versions,** change the path and the `integrity` in your own HTML. The script never updates itself.
 
 ## Running locally

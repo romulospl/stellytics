@@ -1,6 +1,7 @@
 // Tracking script logic, kept apart from the entry point (index.ts) for the tests.
-// It uses no cookie, localStorage, sessionStorage or persistent identifier:
-// Umami computes the session from the IP truncated by the gateway and the User-Agent.
+// It uses no cookie and no identifier: Umami computes the session from the IP
+// truncated by the gateway and the User-Agent. The only thing it ever stores in
+// the browser is the visitor's own choice (CHOICE_KEY), and only after they make one.
 
 // Path of the events endpoint on the gateway. Neutral on purpose (see #23).
 export const EVENT_PATH = "/e";
@@ -22,9 +23,34 @@ export const NAVIGATION_DELAY_MS = 300;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Only the campaign parameters leave the query string; the rest may hold personal
-// data (e-mail, invite token etc.).
-const KEPT_PARAMS = /^utm_(source|medium|campaign|term|content)$/;
+// localStorage key of the visitor's choice: "in" or "out", never an identifier.
+// Written only by optIn() and optOut(), so that a refusal lasts (RFP 3.2).
+export const CHOICE_KEY = "stellytics.choice";
+
+type Choice = "in" | "out";
+
+// Global Privacy Control: the browser already says the visitor refuses.
+function globalPrivacyControl(): boolean {
+  return (navigator as { globalPrivacyControl?: unknown }).globalPrivacyControl === true;
+}
+
+// Storage may be blocked or full; the choice then lasts until the page is left.
+function readChoice(): Choice | null {
+  try {
+    const value = localStorage.getItem(CHOICE_KEY);
+    return value === "in" || value === "out" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeChoice(choice: Choice): void {
+  try {
+    localStorage.setItem(CHOICE_KEY, choice);
+  } catch {
+    // See readChoice.
+  }
+}
 
 // JS execution proof: the challenge token and the nonce that solves it.
 export interface Proof {
@@ -43,7 +69,6 @@ export interface EventPayload {
     url: string;
     referrer: string;
     title: string;
-    language: string;
     screen: string;
     // Custom event (#50); absent in the page view.
     name?: string;
@@ -84,6 +109,9 @@ export function validateCustomEvent(name: unknown, data?: unknown): Record<strin
 export interface StellyticsApi {
   event(name: string, data?: Record<string, EventValue>): void;
   wallets(kit: unknown, types: unknown): () => void;
+  optOut(): void;
+  optIn(): void;
+  allowed(): boolean;
 }
 
 // Generic wallet module ID (freighter, albedo...). Same charset as the gateway's
@@ -99,13 +127,11 @@ export function walletId(event: unknown): string | null {
   return typeof id === "string" && WALLET_ID.test(id) ? id : null;
 }
 
+// Path and SPA route. The query string never leaves the page: it may hold
+// personal data, and campaign parameters (utm_*) are outside what audience
+// measurement without consent allows (docs/privacy.md, section 8).
 export function pageUrl(location: Location | URL): string {
-  const kept = new URLSearchParams();
-  new URLSearchParams(location.search).forEach((value, key) => {
-    if (KEPT_PARAMS.test(key)) kept.append(key, value);
-  });
-  const query = kept.toString();
-  return location.pathname + (query ? `?${query}` : "") + hashRoute(location.hash);
+  return location.pathname + hashRoute(location.hash);
 }
 
 // SPA route in the fragment (#/route or #!/route), without query; anchors (#section)
@@ -115,13 +141,14 @@ function hashRoute(hash: string): string {
   return match ? `#${match[1]}` : "";
 }
 
-// Referrer without query string or fragment; empty when it is the page itself.
+// Only the site the visitor came from (scheme and host), never the page; empty
+// when it is this same site.
 export function cleanReferrer(referrer: string, hostname: string): string {
   if (!referrer) return "";
   try {
     const url = new URL(referrer);
     if (url.hostname === hostname) return "";
-    return url.origin + url.pathname;
+    return url.host ? `${url.protocol}//${url.host}` : "";
   } catch {
     return "";
   }
@@ -169,6 +196,18 @@ export function start(script: HTMLScriptElement | null): () => void {
   const endpoint = new URL(EVENT_PATH, script.src).href;
   const challenge = new URL(`${CHALLENGE_PATH}?s=${website}`, script.src).href;
 
+  // Whether this browser may be measured. With data-consent on the tag, only
+  // after optIn(); without it, until optOut(). Global Privacy Control always
+  // wins. The stored choice is read every time, because another tab may change it.
+  // Any value of data-consent asks for consent, so a typo never measures by mistake.
+  const consentFirst = script.dataset.consent !== undefined;
+  let choice: Choice | null = null;
+  const allowed = () => {
+    if (globalPrivacyControl()) return false;
+    const current = readChoice() ?? choice;
+    return current === "in" || (current === null && !consentFirst);
+  };
+
   // One challenge per page load, renewed on pages left open for a long time.
   let proof: Promise<Proof | null> | undefined;
   let proofAt = 0;
@@ -185,6 +224,7 @@ export function start(script: HTMLScriptElement | null): () => void {
   };
 
   const send = (url: string, referrer: string, custom?: { name: string; data: Record<string, EventValue> }) => {
+    if (!allowed()) return;
     // The payload is read now (title, URL), before waiting for the proof.
     const payload: EventPayload["payload"] = {
       website,
@@ -192,7 +232,6 @@ export function start(script: HTMLScriptElement | null): () => void {
       url,
       referrer,
       title: document.title,
-      language: navigator.language,
       screen: `${screen.width}x${screen.height}`,
     };
     if (custom) {
@@ -200,7 +239,8 @@ export function start(script: HTMLScriptElement | null): () => void {
       if (Object.keys(custom.data).length > 0) payload.data = custom.data;
     }
     getProof().then((p) => {
-      if (!p) return;
+      // The visitor may have refused while the proof was being solved.
+      if (!p || !allowed()) return;
       const body: EventPayload = { type: "event", p, payload };
       // text/plain avoids the CORS preflight; the gateway reads the body as JSON.
       return fetch(endpoint, {
@@ -214,6 +254,13 @@ export function start(script: HTMLScriptElement | null): () => void {
   };
 
   let current = pageUrl(location);
+  let referrer = cleanReferrer(document.referrer, location.hostname);
+  // Whether the current page was counted, so that optIn() counts it once.
+  let counted = false;
+  const view = () => {
+    counted = allowed();
+    send(current, referrer);
+  };
 
   // window.stellytics.event(name, properties): custom event on the current page.
   // A name or properties outside the contract are silently ignored. Never pass
@@ -225,6 +272,18 @@ export function start(script: HTMLScriptElement | null): () => void {
       send(pageUrl(location), "", { name, data: clean });
     },
     wallets: () => () => {},
+    // The visitor's choice, for the site's privacy page or consent banner. It
+    // lasts across pages of the same origin. allowed() tells the current state.
+    optOut() {
+      choice = "out";
+      storeChoice(choice);
+    },
+    optIn() {
+      choice = "in";
+      storeChoice(choice);
+      if (!counted) view();
+    },
+    allowed,
   };
   // window.stellytics.wallets(kit, KitEventType) (opt-in, #50): the tenant calls it once,
   // passing the kit and the enum. Subscribes only to WALLET_SELECTED and DISCONNECT,
@@ -301,18 +360,18 @@ export function start(script: HTMLScriptElement | null): () => void {
   };
   (window as unknown as { stellytics?: StellyticsApi }).stellytics = api;
 
-  send(current, cleanReferrer(document.referrer, location.hostname));
+  view();
 
-  // SPA navigation: one page view per route change, with the previous route as the referrer.
+  // SPA navigation: one page view per route change, with the site itself as the referrer.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const onNavigate = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const next = pageUrl(location);
       if (next === current) return;
-      const previous = current;
       current = next;
-      send(next, location.origin + previous.replace(/\?[^#]*/, ""));
+      referrer = location.origin;
+      view();
     }, NAVIGATION_DELAY_MS);
   };
 

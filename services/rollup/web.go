@@ -30,10 +30,6 @@ import (
 // that events still being written when it ended are in.
 const webCloseDelay = 5 * time.Minute
 
-// webAggregateMonths is how long the aggregates are kept, the same as
-// api_metric_1h and api_metric_1d (migration 0005).
-const webAggregateMonths = 25
-
 type webDayRow struct {
 	Website                                        string
 	Pageviews, Visitors, Visits, Bounces, Duration int64
@@ -272,22 +268,6 @@ func compactWebDay(ctx context.Context, pool, umami *pgxpool.Pool, day time.Time
 	})
 }
 
-// dropWebAggregates applies the retention of the aggregates. The markers stay:
-// they say up to which day the portal reads the aggregates.
-func dropWebAggregates(ctx context.Context, pool *pgxpool.Pool, now time.Time) error {
-	before := utcDay(now).AddDate(0, -webAggregateMonths, 0)
-	for _, sql := range []string{
-		"DELETE FROM web_metric_day WHERE day < $1",
-		"DELETE FROM web_metric_hour WHERE hour < $1",
-		"DELETE FROM web_metric_dimension WHERE day < $1",
-	} {
-		if _, err := pool.Exec(ctx, sql, before); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // rawCutoff tells from which instant the raw events are kept: whole UTC days,
 // `days` before today, and never past the first day without aggregates. The
 // zero time means that nothing may be deleted.
@@ -302,8 +282,9 @@ func rawCutoff(now time.Time, days int, through *time.Time) time.Time {
 	return cutoff
 }
 
-// maintainWeb runs the web part of one run: compaction, retention of the
-// aggregates and, unless days is 0, deletion of the raw events already compacted.
+// maintainWeb runs the web part of one run: compaction and, unless days is 0,
+// deletion of the raw events already compacted. The aggregates never expire:
+// they leave only when the project or the site is erased (decision 0019).
 func maintainWeb(ctx context.Context, log *slog.Logger, pool, umami *pgxpool.Pool, days int, now time.Time) error {
 	n, err := compactWeb(ctx, pool, umami, now)
 	if n > 0 {
@@ -313,9 +294,6 @@ func maintainWeb(ctx context.Context, log *slog.Logger, pool, umami *pgxpool.Poo
 	errs := []error{}
 	if err != nil {
 		errs = append(errs, fmt.Errorf("web compaction: %w", err))
-	}
-	if err := dropWebAggregates(ctx, pool, now); err != nil {
-		errs = append(errs, fmt.Errorf("web aggregate retention: %w", err))
 	}
 	if days > 0 {
 		through, err := compactedThrough(ctx, pool)

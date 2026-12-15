@@ -6,7 +6,7 @@ Every `ROLLUP_INTERVAL` it runs, as `stellytics` (owner of the tables), `api_met
 
 1. creates the monthly partitions for the current month and the next two (`api_metric_ensure_partitions(2)`);
 2. rolls up the closed hours (ended at least 5 minutes ago) of `api_metric_1m` into `api_metric_1h`, and the days of those hours into `api_metric_1d` (`api_metric_rollup`), replacing the values with the recomputed sum (idempotent);
-3. drops the expired partitions (`api_metric_drop_partitions`): `api_metric_1m` 35 days after the end of the month, `api_metric_1h` and `api_metric_1d` 25 months after.
+3. drops the expired partitions of `api_metric_1m` (`api_metric_drop_partitions`), 35 days after the end of the month. `api_metric_1h`, `api_metric_1d` and the web aggregates do not expire.
 
 | Variable | Default | Use |
 |---|---|---|

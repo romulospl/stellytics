@@ -41,7 +41,7 @@ Integration tests use a real Postgres, read from `DATABASE_URL` (locally, `postg
 Rules the tests must cover:
 
 - **Tenant isolation:** every new data access needs a test showing that one tenant cannot see another tenant's data.
-- **Privacy:** the full IP address is never persisted; no cookies or browser storage.
+- **Privacy:** the full IP address is never persisted; no cookies and no identifier in the browser; the script may store only the visitor's choice (decision 0020).
 - **Route normalization:** every rule with positive and negative cases.
 
 ## Dependencies

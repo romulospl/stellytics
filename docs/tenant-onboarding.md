@@ -67,15 +67,15 @@ The site must be served over **HTTPS** (or from `localhost`): the script solves 
 
 ### 3.2 Install the script
 
-The script is served by the gateway, with the version in the path and an SRI hash. The hashes of all versions are in [`packages/tracker/published/sri.json`](../packages/tracker/published/sri.json). The newest version is **v1.6.0**.
+The script is served by the gateway, with the version in the path and an SRI hash. The hashes of all versions are in [`packages/tracker/published/sri.json`](../packages/tracker/published/sri.json). The newest version is **v1.7.0**.
 
 **Static HTML and SPA.** In the `<head>` of every page (in an SPA, only in `index.html`):
 
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.6.0/n.js"
-  integrity="sha384-cAxHFzNxpJfof+rLRpDVRPPpZZk3btq/2AV2cCsbaDEZGntOrfxIIZX4L9+LW8qp"
+  src="https://<gateway>/s/v1.7.0/n.js"
+  integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>
@@ -89,8 +89,8 @@ An SPA needs nothing else: the script counts route changes made by `history.push
 <head>
   <script
     defer
-    src="https://<gateway>/s/v1.6.0/n.js"
-    integrity="sha384-cAxHFzNxpJfof+rLRpDVRPPpZZk3btq/2AV2cCsbaDEZGntOrfxIIZX4L9+LW8qp"
+    src="https://<gateway>/s/v1.7.0/n.js"
+    integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
     crossOrigin="anonymous"
     data-site="<website-id>"
   />
@@ -106,7 +106,7 @@ The snippets above are the same as in [`examples/README.md`](../examples/README.
 - Each published version (`/s/vX.Y.Z/n.js`) **never changes**: the file is served with a one-year immutable cache and the hash comes from `sri.json`. If the content changed, the browser would reject the script because of `integrity`.
 - The script **never updates itself**. To change versions, change the path and the `integrity` in your HTML.
 - `crossorigin="anonymous"` is required together with `integrity`; the gateway responds with `Access-Control-Allow-Origin: *` for this.
-- Use **v1.6.0**, the newest. The table below shows what each published version brings.
+- Use **v1.7.0**, the newest. The table below shows what each published version brings.
 
 | Version | What it brings |
 |---|---|
@@ -117,6 +117,7 @@ The snippets above are the same as in [`examples/README.md`](../examples/README.
 | v1.4.0 | The global object becomes `window.stellytics` (`event` and `wallets`). |
 | v1.5.0 | The Wallets Kit adapter counts only wallets the user chooses (section 3.4.1). |
 | v1.6.0 | Hash routes in SPAs (`/#/route`) count as page views. |
+| v1.7.0 | The visitor can refuse (`optOut`), Global Privacy Control is honoured and `data-consent` waits for consent (section 3.6). The query string, the referrer's path and the browser language are no longer sent. |
 
 Versions v1.0.0 to v1.3.0 stay as they were published and do not have `window.stellytics`; the examples in this guide use `window.stellytics` and need v1.4.0 or newer, and the wallet count needs v1.5.0.
 
@@ -124,7 +125,7 @@ Versions v1.0.0 to v1.3.0 stay as they were published and do not have `window.st
 
 - **HTTPS:** the JS execution proof uses `crypto.subtle`, which the browser only provides on HTTPS or `localhost`. On a plain HTTP page the script does not send events.
 - The script requests a challenge at `GET /c`, solves the proof and sends a page view at `POST /e` to the origin it was loaded from. Events from clients that fail the proof are silently dropped (`204`).
-- A page view carries: site ID, hostname, path (plus only the `utm_*` parameters), referrer without query or fragment, title, language and screen size. The title, the language and the screen size are not kept: the gateway drops the title, and the other two are blanked within minutes (every 15 by default).
+- A page view carries: site ID, hostname, path, the site the visitor came from (never the page), title and screen size. The query string is never sent. The title and the screen size are not kept: the gateway drops the title, and the screen size is blanked within minutes (every 15 by default).
 - **Do not put personal data in paths** (for example `/profile/maria@example.com`): they would be stored.
 - Archived site or removed project: the gateway responds as if it had accepted and drops the event. If the numbers do not show up, check the site ID before anything else.
 
@@ -165,6 +166,15 @@ window.stellytics?.event("signup_clicked", { plan: "pro", seats: 3 });
 ### 3.5 Ad blockers
 
 The script and the endpoints use `/s/`, `/e` and `/c`, without the terms the default lists block, and a daily check verifies the uBlock Origin lists. Even so, **use a neutral host** for the gateway (for example `e.<your-domain>` or `gw.<your-domain>`), without `analytics`, `track`, `collect`, `umami`, `stats`, `metrics` or `telemetry` in the name. Results, tested lists, limits (AdGuard and DNS filters were not tested) and manual checklist in [`packages/tracker/docs/ad-blockers.md`](../packages/tracker/docs/ad-blockers.md). Some share of visitors will still be blocked; the numbers are a measurement, not a census.
+
+### 3.6 The visitor's choice (v1.7.0 or newer)
+
+- **Refusing.** Put a button on your privacy page that calls `window.stellytics?.optOut()`. Nothing more is sent from that browser, on any page of the same origin. `optIn()` undoes it, and `allowed()` says whether visits are being counted.
+- **Asking first.** With `data-consent="required"` on the tag, nothing is sent until your consent banner calls `window.stellytics?.optIn()`.
+- **Global Privacy Control.** A browser with it on is never counted.
+- The choice is kept in `localStorage` (`stellytics.choice`, `in` or `out`), only after the visitor makes it. If the browser blocks storage, it lasts until the page is closed.
+
+Section 8 of [`privacy.md`](privacy.md#8-jurisdictions-where-opt-in-is-needed) says which countries ask for each. Ready-to-copy snippets: [`guide/script-tag.md`](guide/script-tag.md#let-visitors-refuse).
 
 ## 4. API analytics
 
@@ -264,7 +274,7 @@ How to read the numbers and the limits:
 
 - **p50 and p95 are approximations.** Latency is stored in 15 buckets (14 bounds, from 5 ms to 10 s, plus one bucket above 10 s) and the percentile is interpolated within the range; the maximum error is the width of the range. It is good for trends and comparison, not for measuring milliseconds. Latency above 10 s shows up as 10 s.
 - **Delay:** new data shows up within 1 to 2 minutes, depending on the SDK's export interval. A job rolls the minutes up into hours and days every 15 minutes, only for hours closed at least 5 minutes ago; meanwhile the dashboard reads the recent part directly from the minutes, so the difference should not show up in the numbers.
-- **Retention:** minutes for 35 days, hours and days for 25 months. The dashboard reads each stretch from the table that covers it: rolled-up hours come from 1h, days from 1d and the recent, not yet rolled-up part from 1m.
+- **Retention:** minutes for 35 days; hours and days until the project is erased. The dashboard reads each stretch from the table that covers it: rolled-up hours come from 1h, days from 1d and the recent, not yet rolled-up part from 1m.
 - **Gaps** in the latency charts are periods without requests.
 - **Server HTTP only:** the dashboard does not show clients, IPs, bodies or traces; these never reach stellytics.
 - **Removed project:** a project removed by the SCF sees only the notice, and ingestion (web and API) is refused.
@@ -284,7 +294,7 @@ How to read the numbers and the limits:
 
 ## 7. Privacy summary
 
-- **Web:** no cookie, no `localStorage` or `sessionStorage`. The gateway **truncates the IP** (last octet on IPv4, /48 on IPv6) before geolocation, and the full IP is not stored. Session recording and heatmaps are turned off.
+- **Web:** no cookie and no identifier in the browser. The script stores only the visitor's choice to be counted or not, after they make it (section 3.6). The gateway **truncates the IP** (last octet on IPv4, /48 on IPv6) before geolocation, and the full IP is not stored. Session recording and heatmaps are turned off.
 - Visitor events are pseudonymised at collection: the session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day. After that day nobody, including the operator, can link stored events to a person. Raw events are deleted after 7 days; only counts remain.
 - **API:** only counters and histograms per route, method and status; traces, spans and logs are dropped.
 - The script uses no cookie, but some countries still ask for consent or an opt-out: section 8 of [`docs/privacy.md`](privacy.md#8-jurisdictions-where-opt-in-is-needed) lists them and what your site has to do in each. The same document covers the roles, what is stored and how to answer a visitor's erasure request. It is not legal advice.

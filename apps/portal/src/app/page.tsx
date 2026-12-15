@@ -21,7 +21,7 @@ const TRACKS: { title: string; text: string; steps: string[] }[] = [
 ];
 
 const PRIVACY: string[] = [
-  "No cookies and no browser storage.",
+  "No cookies and no identifier in the browser.",
   "The full IP address is never stored.",
   "Traces, spans and logs are dropped, not kept.",
   "Each project sees only its own data.",

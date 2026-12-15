@@ -4,8 +4,9 @@ Tracking script in TypeScript, bundled with esbuild. Created in [#22](https://gi
 
 - Published at a versioned path (`/s/vX.Y.Z/n.js`), immutable once published and with an SRI hash.
 - Sends a payload compatible with Umami's `/api/send`, always through the gateway (`services/ingest-web`), at `POST /e` on the same origin as the script.
-- No cookies, `localStorage`, `sessionStorage` or persistent identifier.
-- From the query string only the `utm_*` parameters are sent; the referrer goes without query string or fragment.
+- No cookies and no identifier. The only thing it stores in the browser is the visitor's own choice (`stellytics.choice` in `localStorage`, `in` or `out`), and only after they make one ([decision 0020](../../docs/decisions.md#0020-visitor-choice-in-the-script)).
+- Since v1.7.0 the query string is never sent, `utm_*` included, and the referrer is only the site (scheme and host).
+- Visitor's choice (v1.7.0): `window.stellytics.optOut()`, `optIn()` and `allowed()`. With `data-consent="required"` on the tag, nothing is sent before `optIn()`. A browser with Global Privacy Control on is never measured.
 - In an SPA, it counts every route change (`pushState`, `replaceState` and `popstate`).
 - Before sending, it requests a challenge at `GET /c` and solves the JS execution proof with `crypto.subtle` (#25). That is why it only works on HTTPS pages (or `localhost`).
 - File and endpoint names must not contain terms blocked by ad blockers (`umami`, `analytics`, `track`, `collect`). The `check:adblock` check verifies this against EasyList, EasyPrivacy and the default uBlock Origin lists; results, host recommendation and manual checklist in [`docs/ad-blockers.md`](docs/ad-blockers.md).
@@ -26,8 +27,8 @@ window.stellytics?.wallets(StellarWalletsKit, KitEventType);
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.1.0/n.js"
-  integrity="sha384-oJV5jTaVFhvi5Y8R/QGZrzfVps1szxTK74tBPsk7LIsuUoUzzFetJ//8xd0NUqs0"
+  src="https://<gateway>/s/v1.7.0/n.js"
+  integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>

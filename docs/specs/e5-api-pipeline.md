@@ -110,21 +110,21 @@ The aggregate `api_metric_sum_buckets(duration_buckets)` sums the arrays by posi
 
 - The job reads `api_metric_1m` and writes `api_metric_1h` and `api_metric_1d` with an `INSERT ... ON CONFLICT DO UPDATE` that **replaces** the values with the recalculated sum. Running the job twice over the same period gives the same result.
 - It only rolls up closed time buckets: hours that ended at least 5 minutes ago, because of late batches.
-- **Retention (D3):** `api_metric_1m` for 35 days; `api_metric_1h` and `api_metric_1d` for 25 months (at least 24 months, as the RFP asks). Retention deletes whole partitions (`DROP TABLE` of the partition), never row by row.
+- **Retention (D3):** `api_metric_1m` for 35 days; `api_metric_1h` and `api_metric_1d` do not expire (the RFP asks for at least 24 months, "preferably longer"; they expired after 25 until migration `0013_keep_aggregates.sql`). Retention deletes whole partitions (`DROP TABLE` of the partition), never row by row.
 - **Where it runs:** SQL functions from migration `0005_api_metric_rollup.sql` (`api_metric_rollup(since, until)`, `api_metric_drop_partitions(at)` and `api_metric_maintain(lookback)`, only for the owner `stellytics`), called by the Go service `services/rollup` every 15 minutes (`ROLLUP_INTERVAL`), re-rolling the last 48 hours (`ROLLUP_LOOKBACK`). Each run creates the future partitions, rolls up and applies retention.
 - `api_metric_1h` comes from `api_metric_1m`; `api_metric_1d` comes from `api_metric_1h`, only from the hours already closed. The current day stays partial and is redone on each run.
-- The monthly partition goes away when the **end** of the month becomes older than the period: the granular data stays between 35 and 66 days, the rolled-up data between 25 and 26 months. The `default` partition is never deleted.
+- The monthly partition goes away when the **end** of the month becomes older than the period: the granular data stays between 35 and 66 days. The `default` partition is never deleted.
 
 ### Volume estimate for 1 million requests per day
 
 The number of rows depends on the active series (route × method × status per service), not on the requests: each series produces at most one row per time bucket. 1 million requests per day are about 700 per minute. Calculation with about 400 bytes per row, adding data (15 `bigint` positions in the buckets), primary key and the `(tenant_id, bucket_start)` index.
 
-| Scenario | `api_metric_1m` (up to 66 days) | `api_metric_1h` (up to 26 months) | `api_metric_1d` (up to 26 months) |
+| Scenario | `api_metric_1m` (up to 66 days) | `api_metric_1h` (no expiry) | `api_metric_1d` (no expiry) |
 |---|---|---|---|
-| Typical: 100 series active in every minute | 144 thousand rows/day, ~58 MB/day, up to ~3.8 GB | 2,400 rows/day, ~1 MB/day, up to ~0.8 GB | 100 rows/day, up to ~32 MB |
-| Worst case: each request in a distinct series (~700/min, limited by the cap of 500 routes/day of D4) | ~1 million rows/day, ~400 MB/day, up to ~26 GB | up to ~48 thousand rows/day (2,000 series), ~19 MB/day, up to ~15 GB | ~2,000 rows/day, up to ~0.6 GB |
+| Typical: 100 series active in every minute | 144 thousand rows/day, ~58 MB/day, up to ~3.8 GB | 2,400 rows/day, ~1 MB/day, ~0.4 GB/year | 100 rows/day, ~15 MB/year |
+| Worst case: each request in a distinct series (~700/min, limited by the cap of 500 routes/day of D4) | ~1 million rows/day, ~400 MB/day, up to ~26 GB | up to ~48 thousand rows/day (2,000 series), ~19 MB/day, ~7 GB/year | ~2,000 rows/day, ~0.3 GB/year |
 
-The typical case fits comfortably on the disk of the production VM; the worst case calls for watching the size of `api_metric_1m` and, if needed, shortening the retention of the granular data.
+The typical case fits comfortably on the disk of the production VM; the worst case calls for watching the size of `api_metric_1m` and, if needed, shortening the retention of the granular data. The hourly and daily tables grow for as long as the projects exist; the stack check warns at 90% of the disk ([`deploy.md`](../deploy.md)).
 
 ## 6. Isolation
 
@@ -146,7 +146,7 @@ The typical case fits comfortably on the disk of the production VM; the worst ca
 |---|---|---|---|
 | D1 | The HTTP method is a dimension | Only route and status, as #33 lists | `GET` and `POST` on the same route have very different latency and volume; there are only 10 possible values |
 | D2 | Fixed buckets from the OTel conventions, in seconds | Own buckets in milliseconds | Ready-made histograms (`http.server.request.duration`) go in without conversion |
-| D3 | 1 minute for 35 days; 1 hour and 1 day for 25 months | Keep the granular data for 24 months | The granular data is the largest volume, and the long-period dashboards use hour or day |
+| D3 | 1 minute for 35 days; 1 hour and 1 day without expiry | Keep the granular data for 24 months | The granular data is the largest volume, and the long-period dashboards use hour or day |
 | D4 | Cap of 500 distinct routes per service per day, with the excess in `{other}` | No cap | Without it, a client that sends unique paths creates one row per request |
 | D5 | Tables partitioned by month, in a portal migration, with a `default` partition | The collector's own migrations | A single owner of the `stellytics` database migrations; the `default` partition avoids losing a point if the job is late |
 | D6 | The time bucket is the minute of the span's end | Minute of the start | It is when the request finished, as in the OTel metrics |

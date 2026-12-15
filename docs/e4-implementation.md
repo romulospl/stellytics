@@ -95,8 +95,9 @@ The isolation suite gained two cases: the tenant member gets 404 on the global d
 
 ## 4. #198: long-term aggregates and short raw retention
 
-**Why:** every web statistic came from Umami's raw events, deleted after 183 days. Now each closed UTC day becomes counts in the `stellytics` database, kept for 25 months, and the raw events stay for 7 days ([decision 0019](decisions.md#0019-web-aggregates)).
+**Why:** every web statistic came from Umami's raw events, deleted after 183 days. Now each closed UTC day becomes counts in the `stellytics` database, and the raw events stay for 7 days ([decision 0019](decisions.md#0019-web-aggregates)).
 
+- **Retention of the counts:** they first expired after 25 months; since 15 December 2026 they stay until the project is erased, and so do the hourly and daily API metrics.
 - **Job:** `services/rollup/web.go` compacts, backfills and prunes ([`umami.md`](umami.md#web-aggregates-and-event-retention-154-198)).
 - **Portal:** `src/lib/data/web-metrics.ts` reads the closed days; `stats.ts` and `overview.ts` add the open day from Umami. The tenant dashboard, the operator view, the read API and the public card all go through them.
 - **What changed in the numbers:** the previous period's first, partial day is an estimate; days from before decision 0018 may show more visitors in long periods. The rest matches Umami, checked on the real 3.4.1 by `TestE2EWebParity`.

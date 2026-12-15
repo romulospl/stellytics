@@ -22,7 +22,8 @@ The architecture decisions of stellytics (formerly ADRs), one short section each
 | [0016](#0016-production-on-a-vps) | Production on one VPS | In force |
 | [0017](#0017-operator-invites) | Operator invites | In force in the code; disabled since #186 |
 | [0018](#0018-daily-random-key-for-the-umami-session-id) | Daily random key for the Umami session ID | In force |
-| [0019](#0019-web-aggregates) | Long-term web aggregates, short raw retention | In force |
+| [0019](#0019-web-aggregates) | Long-term web aggregates, short raw retention | In force; aggregates no longer expire |
+| [0020](#0020-visitor-choice-in-the-script) | Visitor's choice in the script | In force |
 
 ## 0001. Base tool
 
@@ -35,7 +36,7 @@ The architecture decisions of stellytics (formerly ADRs), one short section each
 - **TypeScript** for the portal (Next.js) and the browser script; **Go** only for ingestion in `services/`: the web gateway and an OpenTelemetry Collector built with OCB plus its own components.
 - One PostgreSQL cluster with two databases: `umami` (Umami's) and `stellytics` (tenants, keys, API metrics).
 - API metrics: counters and fixed-bucket histograms per tenant, service, route and status, partitioned by month, rolled up from 1 minute to 1 hour and 1 day. **No TimescaleDB:** its compression and continuous aggregates are under a non-OSI license.
-- Privacy by architecture: the gateway truncates the IP before Umami sees it; no cookies or browser storage.
+- Privacy by architecture: the gateway truncates the IP before Umami sees it; no cookies and no identifier in the browser.
 - **Why:** the OTel Collector already solves OTLP; one language per side keeps the monorepo easy to hand over.
 
 ## 0003. Portal isolation
@@ -140,11 +141,20 @@ Replaced by [0014](#0014-infra-in-docker-compose). Nginx with Certbot on the hos
 ## 0019. Web aggregates
 
 - `services/rollup` turns each closed UTC day of Umami's events into counts in the `stellytics` database: totals per site and day, page views and visitors per site and hour, and referrer, country, device, browser, custom event and wallet per site and day. No visitor or session ID, IP, User-Agent or URL.
-- Aggregates are kept for **25 months**, like the API metrics, or until the project is erased. Raw events are kept for **7 days** (before: 183), and never deleted before their day is compacted.
+- Aggregates **do not expire**: web counts and the hourly and daily API metrics stay until the project is erased (until 15 December 2026 both expired after 25 months). Raw events are kept for **7 days** (before: 183), and never deleted before their day is compacted.
 - The portal reads closed days from the aggregates and the current day, and the 24-hour view, from Umami.
 - The job reads the `umami` database with SQL instead of calling the API: one snapshot for all sites, no 100- or 500-row limits and no API key in the job. The cost is depending on the 3.4.1 schema, which the pruning already did; a CI test compares the result with the API.
-- **Why:** RFP 3.2 asks for the metrics "for selectable time ranges" and to minimize who can exercise the right to erasure. Statistics should outlive the events, and the events are the part that may be personal data.
-- **Consequences:** it relies on decision 0018 (visitors of different days can be added up). The comparison with the previous period estimates that period's first, partial day. Statistics the aggregates do not hold (for example, pages) cannot be computed later for days past the raw retention. Values seen once, such as a rare referrer, stay as a count of 1; the aggregates are treated as anonymous, with that limit ([`privacy.md`](privacy.md), section 7).
+- **Why:** RFP 3.2 asks for the metrics "for selectable time ranges" and to minimize who can exercise the right to erasure. Statistics should outlive the events, and the events are the part that may be personal data. RFP 3.3 asks for at least 24 months of API aggregates, "preferably longer", and the SCF panel asked for web aggregates to stay unless a tenant or operator deletes them.
+- **Consequences:** it relies on decision 0018 (visitors of different days can be added up). The comparison with the previous period estimates that period's first, partial day. Statistics the aggregates do not hold (for example, pages) cannot be computed later for days past the raw retention. Values seen once, such as a rare referrer, stay as a count of 1; the aggregates are treated as anonymous, with that limit ([`privacy.md`](privacy.md), section 7). The aggregate tables only grow; the operator sees it in the disk alerts.
+
+## 0020. Visitor choice in the script
+
+- Script v1.7.0 has an opt-out (`window.stellytics.optOut()`), its reverse (`optIn()`) and `allowed()`. With `data-consent` on the tag, nothing is sent before `optIn()`. A browser with Global Privacy Control on is never measured.
+- The choice is stored in `localStorage` as `in` or `out`, and only after the visitor makes it. This is the one exception to "no browser storage"; an identifier is never stored.
+- From v1.7.0 the script sends no query string (`utm_*` included), only the referrer's site and no browser language.
+- **Why:** RFP 3.2 asks for compliance without opt-in and for the list of countries where that is not possible. France, the United Kingdom and Switzerland accept audience measurement without opt-in only if the visitor can refuse; the French criteria also rule out `utm_*` and the referrer's path, and the Spanish list of allowed measures does not include the language ([`privacy.md`](privacy.md), section 8). No metric of the RFP uses what was removed.
+- **Alternative rejected:** leaving the storage of the choice to each site. It keeps the script free of storage, but every project would have to build it.
+- **Consequences:** visitors who refuse, or whose browser sends Global Privacy Control, are missing from the numbers. The choice is per origin and per browser, and is lost when the visitor clears the site's data. Versions before v1.7.0 stay as published, without any of this.
 
 ## Adding a decision
 

@@ -201,7 +201,7 @@ func TestMaintainWeb(t *testing.T) {
 		at := midnight.AddDate(0, 0, d).Add(12 * time.Hour)
 		f.event(f.website, f.session(f.website, at, "BR", "laptop", "chrome"), pgtest.NewUUID(t), at, 1, "", "")
 	}
-	f.exec(f.pool, `INSERT INTO web_metric_day VALUES ($1, $2, '2024-11-30', 1, 1, 1, 1, 0), ($1, $2, '2024-12-31', 1, 1, 1, 1, 0)`, f.site, f.tenant)
+	f.exec(f.pool, `INSERT INTO web_metric_day VALUES ($1, $2, '2016-11-30', 1, 1, 1, 1, 0), ($1, $2, '2024-12-31', 1, 1, 1, 1, 0)`, f.site, f.tenant)
 	if err := maintainWeb(ctx, log, f.pool, f.umami, 7, now); err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +215,9 @@ func TestMaintainWeb(t *testing.T) {
 	if raw != 7 {
 		t.Errorf("raw events = %d, want the last 7 closed days", raw)
 	}
-	// 25 months before January 4, 2027: only November 30, 2024 is out.
-	if n := f.count("SELECT count(*) FROM web_metric_day WHERE day < '2026-01-01'"); n != 1 {
-		t.Errorf("old aggregates = %d, want 1 (25 months)", n)
+	// Aggregates do not expire, however old.
+	if n := f.count("SELECT count(*) FROM web_metric_day WHERE day < '2026-01-01'"); n != 2 {
+		t.Errorf("old aggregates = %d, want 2", n)
 	}
 
 	// Compaction failing: nothing not yet compacted is deleted.

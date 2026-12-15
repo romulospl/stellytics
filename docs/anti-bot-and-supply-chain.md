@@ -81,7 +81,7 @@ Accepted ranges and values that turn controls off (validated in `config.go`; the
 
 ### Fingerprints per IP (`internal/fingerprint`)
 
-For each pair (truncated IP, site), the `Counter` accepts up to `FINGERPRINT_LIMIT` distinct fingerprints in a sliding window of `FINGERPRINT_WINDOW`. The fingerprint is the hash (SHA-256, 8 bytes) of `User-Agent`, `Accept-Language`, language and screen, and exists only in memory (nothing goes to the database or to the log). A fingerprint already seen in the window always passes; new ones beyond the limit are dropped with `204`. The count is separate per site, so that a robot does not exhaust the quota of the sites of other tenants that share the same IP or CGNAT.
+For each pair (truncated IP, site), the `Counter` accepts up to `FINGERPRINT_LIMIT` distinct fingerprints in a sliding window of `FINGERPRINT_WINDOW`. The fingerprint is the hash (SHA-256, 8 bytes) of `User-Agent`, `Accept-Language`, language and screen, and exists only in memory (nothing goes to the database or to the log). A fingerprint already seen in the window always passes; new ones beyond the limit are dropped with `204`. The count is separate per site, so that a robot does not exhaust the quota of the sites of other tenants that share the same IP or CGNAT. Since script v1.7.0 the event carries no language, and `Accept-Language` alone tells it.
 
 **What it prevents:** a robot that changes the User-Agent on every request, from a single IP, does not inflate the metrics beyond the first 50 fingerprints per window.
 

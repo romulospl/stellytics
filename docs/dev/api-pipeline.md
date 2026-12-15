@@ -22,12 +22,12 @@ Contract in `docs/specs/e5-api-pipeline.md` (route normalization, tables, bucket
 
 - Functions from migration `0005_api_metric_rollup.sql` (`api_metric_rollup`, `api_metric_drop_partitions`, `api_metric_maintain`, only for `stellytics`), tested in `apps/portal/test/api-metric-rollup.test.ts`.
 - The service calls `api_metric_maintain` every `ROLLUP_INTERVAL` (15 min), redoing the last 48 h: 1h from 1m, 1d from 1h, only hours closed for 5 min, `ON CONFLICT` replacing (idempotent). After a failed run, retries in 30 s.
-- Retention by `DROP TABLE` of the monthly partition: 35 days for 1m, 25 months for 1h and 1d.
+- Retention by `DROP TABLE` of the monthly partition: 35 days for 1m. 1h and 1d do not expire since `0013_keep_aggregates.sql`.
 
 ## Web aggregates (#198)
 
 - The same service, with `UMAMI_DATABASE_URL`, compacts each closed UTC day of Umami's events (`services/rollup/web.go`) into `web_metric_day`, `web_metric_hour` and `web_metric_dimension` (migration `0012_web_aggregates.sql`), marks it in `web_metric_compaction` and only then prunes the raw events. Rules, variables and the upgrade steps in [`docs/umami.md`](../umami.md#web-aggregates-and-event-retention-154-198); why in decision 0019.
-- Aggregates are deleted after 25 months, or with the site row (foreign key cascade).
+- Aggregates do not expire; they are deleted with the site row (foreign key cascade).
 - `rollup -check-web` compares the aggregates with the raw events still in Umami. `TestE2EWebParity` (tag `e2e`, CI `compose` job) compares the same SQL with Umami's API.
 
 ## End to end (#36)

@@ -6,7 +6,7 @@ This script has not been run yet. It was written from the guide, issues #43, #45
 
 Issue [#43](https://github.com/romulospl/stellytics/issues/43) has two acceptance criteria: "Covers web and API" and "Validated with a real pilot". The second depends on pilots [#45](https://github.com/romulospl/stellytics/issues/45) (three web analytics pilots) and [#46](https://github.com/romulospl/stellytics/issues/46) (one API analytics pilot). This script is what each pilot fills in while following the guide, and the report in section 6 is the evidence that stays in the repository for the criterion.
 
-The script assumes the guide with script `v1.6.0`, prior approval and `<collector>` as a host. If the guide moves to a newer version, replace `v1.6.0` with it and its hash from `packages/tracker/published/sri.json`.
+The script assumes the guide with script `v1.7.0`, prior approval and `<collector>` as a host. If the guide moves to a newer version, replace `v1.7.0` with it and its hash from `packages/tracker/published/sri.json`.
 
 Section references below point to the numbered sections of the guide; "2.3" means item 3 of section 2.
 
@@ -51,7 +51,7 @@ Prerequisite: the pilot's site served over HTTPS and permission to edit the `<he
 |---|---|---|---|---|
 | W1 ● | In `/sites`, enter **Name** and **Domain** and add (3.1) | The site shows in the table with a **Website ID** (UUID) | | |
 | W2 ● | Pick the snippet for the site type (static HTML, SPA or Next.js) and replace `<gateway>` and `<website-id>` (3.2) | Tag built with no doubt about where the values go | | |
-| W3 ● | Check the hash: `curl -fsS https://<gateway>/s/v1.6.0/n.js \| openssl dgst -sha384 -binary \| openssl base64 -A` and compare with the value after `sha384-` in `integrity` (3.2, 3.3) | Equal to the one in `packages/tracker/published/sri.json` (to be confirmed) | | |
+| W3 ● | Check the hash: `curl -fsS https://<gateway>/s/v1.7.0/n.js \| openssl dgst -sha384 -binary \| openssl base64 -A` and compare with the value after `sha384-` in `integrity` (3.2, 3.3) | Equal to the one in `packages/tracker/published/sri.json` (to be confirmed) | | |
 | W4 ● | Put the tag in the `<head>` and open a page of the site, with the ad blocker off, in an incognito window (3.2, 3.4) | No `integrity` or `crossorigin` error in the console | | |
 | W5 | In the browser Network tab, look at `GET /c` and `POST /e` (3.4) | `GET /c` returns 200 and `POST /e` returns 204. 204 is also returned when the event is discarded, so it alone does not prove the event was stored | | |
 | W6 ● | Generate a known number of visits (for example, 5 page views on different pages) and open the dashboard `/sites/[siteId]` (5.1). Note the time until it shows up | Page views appear in the dashboard; the guide gives no time limit, so this script measures it | | |
@@ -59,7 +59,7 @@ Prerequisite: the pilot's site served over HTTPS and permission to edit the `<he
 | W8 ● | Check the dashboard: Page views, Unique visitors, Average visit duration, Bounce rate, the chart and the Referrers, Countries, Devices and Browsers lists (5.1) | The four numbers and the four lists show up; the change against the previous period shows up | | |
 | W9 | Change the period (24 hours to 12 months) and copy the URL with `?period=` (5) | The dashboard changes and the link opens the same period | | |
 | W10 ● | Compare the dashboard number with the one generated in W6 | Difference noted and explained (for example, the pilot's own visits, blocking) | | |
-| W11 | Cookies and storage: open the browser developer tools, Application tab, and look for a cookie or `localStorage` from the script (7) | No cookie, `localStorage` or `sessionStorage` from the script | | |
+| W11 | Cookies and storage: open the browser developer tools, Application tab, and look for a cookie or `localStorage` from the script (7) | No cookie. `localStorage` has `stellytics.choice` only after `optOut()` or `optIn()` is called (3.6) | | |
 | W12 | Optional: `window.stellytics?.event("...", {...})` (3.4.1) | No error; the event shows in the **Custom events** card of the site dashboard (5.1) | | |
 | W13 | Optional: `window.stellytics?.wallets(...)` on a site that uses the Stellar Wallets Kit (3.4.1) | No error; only `wallet_selected` and `wallet_disconnected`, shown in the **Wallet connections** card (5.1); a returning visit does not count as a new selection | | |
 | W14 | If something failed, look for the cause in the common-problems table (6) | The cause was in the table, or the table did not help (note it) | | |

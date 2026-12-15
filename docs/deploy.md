@@ -102,7 +102,7 @@ Logs: `compose logs <service>` (caddy, portal, ingest-web, collector, rollup, um
 
 ### Optional: public demo with real data
 
-`/demo` and `/operator` work without sign-in. Out of the box they show **sample data** (made-up numbers; only the home page says so). To show a real project instead, use one you own: everything in it becomes public.
+`/demo` and `/operator` work without sign-in. Out of the box they show **sample data** (made-up numbers, labelled as such on the pages). To show a real project instead, use one you own: everything in it becomes public.
 
 1. The project must already exist in the `stellytics` database, with a website whose domain is exactly `<portal_host>` and, for API metrics, a service and ingest key used by a backend pointed at `https://<api_host>` (for example [`examples/api-backend`](../examples/api-backend/README.md)). This version of the portal cannot create projects, sites, services or keys ([`apps/portal/README.md`](../apps/portal/README.md)); they come from a previous version or a database import (`infra/scripts/db-import.sh`).
 2. Set `UMAMI_API_KEY` (step 2 of "First start") and the project's slug in `DEMO_TENANT_SLUG` in `.env.production`, then run `sudo ./deploy.sh`.

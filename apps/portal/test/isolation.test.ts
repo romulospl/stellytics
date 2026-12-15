@@ -417,15 +417,10 @@ describe("public demo", () => {
   };
 
   it("no demo tenant configured: sample data only, nothing read from any tenant", async () => {
-    const { renderToStaticMarkup } = await import("react-dom/server");
-    const { DemoNotice } = await import("@/components/demo/demo-notice");
     await expect(demoPage({ tenantId: B.tenantId, siteId: B.siteId })).resolves.toBeTruthy();
     await expect(operatorPage({ compare: [A.tenantId, B.tenantId] })).resolves.toBeTruthy();
     expect(await loadDemoContext()).toBeNull();
     expect(umami.requests).toEqual([]);
-    // The "measuring its own site" label is only for real data.
-    expect(DemoNotice({ sample: true })).toBeNull();
-    expect(renderToStaticMarkup(DemoNotice({ sample: false }))).toContain("measuring its own site");
 
     // The sample is self-consistent and names no real tenant.
     const { sampleApiOverview, sampleServiceDashboard, sampleSiteDashboard, sampleWebOverview } = await import("@/lib/demo-sample");
@@ -441,6 +436,23 @@ describe("public demo", () => {
       const ids = [...sampleWebOverview(period).projects, ...sampleApiOverview(period)].map((p) => p.tenantId);
       expect(ids).toEqual(["sample", "sample"]);
     }
+  });
+
+  it("the demo pages and the public card label sample data, and only sample data", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const notes = async (slug: string) => {
+      const pages = [await demoPage(), await operatorPage(), await PublicCardPage({ params: Promise.resolve({ slug }) })];
+      return pages.map((page) => [...renderToStaticMarkup(page).matchAll(/<p role="note"[^>]*>([^<]*)<\/p>/g)].map((m) => m[1]));
+    };
+    const sampleNote = ["Sample data, not real traffic."];
+    const realNote = ["Public demo: this is Stellytics measuring its own site."];
+
+    expect(await notes("stellytics")).toEqual([sampleNote, sampleNote, sampleNote]);
+
+    const slugA = await slugOf(A.tenantId);
+    process.env.DEMO_TENANT_SLUG = slugA;
+    resetDemoCache();
+    expect(await notes(slugA)).toEqual([realNote, realNote, realNote]);
   });
 
   it("anonymous request reads only the demo tenant, whatever the URL says", async () => {

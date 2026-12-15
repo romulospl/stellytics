@@ -151,8 +151,8 @@ export default async function Home() {
             Private by design.
           </h2>
           <p className="mt-4 max-w-[48ch] text-muted md:text-lg">
-            Usage data should not cost your users their privacy. stellytics removes what identifies a person before
-            anything reaches the database.
+            Usage data should not cost your users their privacy. stellytics never stores the full IP address, and
+            once a day ends nothing it keeps can be linked back to a visitor.
           </p>
         </div>
         <ul className="divide-y divide-border border-y border-border">

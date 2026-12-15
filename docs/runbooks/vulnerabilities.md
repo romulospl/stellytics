@@ -90,7 +90,7 @@ For a pnpm package, temporarily add to `pnpm-workspace.yaml` a `minimumReleaseAg
 
 ## 5. Disclose
 
-After the fix is published, publish the GitHub advisory and credit whoever reported it, if the person wants that (`SECURITY.md`). If personal data of tenants or visitors was exposed, the roles (controller and processor) are in section 2 of [`docs/privacy.md`](../privacy.md), and the legal gaps, in sections 7 and 9; the data incident notification procedure **is not written** anywhere in the repository: define it with legal counsel before the first real incident).
+After the fix is published, publish the GitHub advisory and credit whoever reported it, if the person wants that (`SECURITY.md`). If personal data of tenants or visitors was exposed, the roles (controller and processor) are in section 2 of [`docs/privacy.md`](../privacy.md), and what is still open, in section 9; the data incident notification procedure **is not written** anywhere in the repository: define it with legal counsel before the first real incident).
 
 ## When to escalate
 

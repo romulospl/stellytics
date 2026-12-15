@@ -1,6 +1,6 @@
 # Privacy and GDPR
 
-This document describes what the platform does with personal data, from reading the code on `main`, and lists what does not exist yet. It is **not legal advice**: the roles (controller and processor) and the points of attention per jurisdiction are a **proposal to validate with legal counsel**, and what was not checked is marked as such. It addresses issue [#40](https://github.com/romulospl/stellytics/issues/40).
+This document describes what the platform does with personal data, from reading the code on `main`, and lists what does not exist yet. It is **not legal advice**. It states the project's position on visitors' rights (section 7) and on where opt-in is needed (section 8), with sources; the roles (controller and processor, section 2) are a proposal. What was not checked is marked as such. It addresses issue [#40](https://github.com/romulospl/stellytics/issues/40).
 
 Conventions: "verified" means the statement was checked against the code or configuration cited next to it. "Not verified" means it depends on third-party behaviour (Umami, the SMTP provider, the VPS and S3 storage providers) or on something the repository does not have yet.
 
@@ -16,7 +16,7 @@ Sections verified directly in the code: 3.1 (`tracker.ts`, `relay.go`), 3.3 (`au
 - **Tenant API calls (API analytics):** only counters and histograms per route, method and status, every minute. Traces, spans and logs are dropped.
 - **Portal users (email, name, hashed password):** these are personal data and live in the `stellytics` database. In this version nobody can sign up or sign in through the portal; accounts exist only when the admin command creates them (section 3.3). The session layer does not store the IP.
 - **Where they would live:** in the region of the VPS and of the S3 backup bucket that the operator chooses; the proof of concept runs in **Brazil** and production moves to an **EU region** in Tranche 1.
-- **Erasure:** two paths can be run in this version: whoever operates the server erases a project, and optionally its owner's account, with `operator.sh erase-project` (#154); and automatic retention deletes individual web events older than 7 days, keeping only daily and hourly counts (section 6). The screens for deleting one's own account and for the operator to erase a project were removed with the signed-in pages (#186); their code remains. What does not exist is erasing *the data of one specific visitor* without erasing the whole site: section 7 explains why, and what decision 0018 changes about it.
+- **Erasure:** two paths can be run in this version: whoever operates the server erases a project, and optionally its owner's account, with `operator.sh erase-project` (#154); and automatic retention deletes individual web events older than 7 days, keeping only daily and hourly counts (section 6). The screens for deleting one's own account and for the operator to erase a project were removed with the signed-in pages (#186); their code remains. There is no command to erase the data of one specific visitor: section 7 explains why, and how such a request is answered.
 
 ## 2. Roles (proposal to validate)
 
@@ -113,69 +113,126 @@ The rollup service (`services/rollup`) and the collector have been in `infra/com
 
 ## 7. Right to erasure and other rights
 
-The issue asks for the justification for having no erasure flow because "no personal data is stored". After reading the code, the sentence holds only in part, and the document promises no more than that. **As of 17 November 2026 the flows below exist** (issue #154); what remains open is marked.
+### 7.1 Position
 
-**Site visitors (web analytics):**
+- **Individual web events are treated as personal data for the 7 days they exist.** They are pseudonymised, not anonymous: each one keeps a session ID valid for one UTC day, the browser, operating system, device class and country, the page path, the referrer, the time and any custom event properties. The daily key is destroyed at midnight UTC, but erasing the key does not by itself make event-level data anonymous ([EDPB Guidelines 01/2025](https://www.edpb.europa.eu/system/files/2025-01/edpb_guidelines_202501_pseudonymisation_en.pdf), paragraph 22, consultation version).
+- **The counts that remain are treated as anonymous.** They hold no row per visitor, and the events behind them are deleted ([Opinion 05/2014](https://ec.europa.eu/justice/article-29/documentation/opinion-recommendation/files/2014/wp216_en.pdf) of the Article 29 Working Party uses the same test: raw data deleted, only aggregates kept). Two limits: a value seen once stays as a count of 1, and referrer domains and custom event names are stored as the site sent them, so a site that puts personal data in an event name keeps it for 25 months.
+- **The set of people who can exercise erasure is kept small by design** (RFP 3.2). After the UTC day of a visit, neither the site, the operator nor whoever holds the database can recompute which session was theirs. [GDPR article 11](https://gdpr-info.eu/art-11-gdpr/) covers this case: the controller need not collect more data just to identify someone, and says so to the person when it can.
 
-- The browser stores no identifier (no cookie or storage), the gateway does not relay the client's `id` and the full IP is not stored. **How Umami 3.4.1 derives the `session_id` (checked in the version's source code, tag `v3.4.1`, `src/app/api/send/route.ts` and `src/lib/crypto.ts`):** `uuid5(sha512(website_id, ip, user_agent, salt, distinct_id, APP_SECRET))`, where `ip` is the already truncated one and the salt rotated monthly (`SALT_ROTATION`, default `month`) until decision 0018 set it to `day`. That is: it is a pseudonym **derived from truncated IP plus User-Agent**, encrypted with the server's secret — it is not an anonymous identifier, and a set of truncated IP plus User-Agent is probably personal data. Nothing in that derivation is random: the salt is the hash of a date (the start of the month by default; the start of the day since decision 0018, with `SALT_ROTATION=day`), so whoever holds `APP_SECRET` could recompute a visitor's ID later from an IP and a User-Agent.
-- **Since decision 0018 the gateway adds a random ingredient.** It never relays the client's `id`, and fills that field (`distinct_id`) itself with a visitor token: an HMAC of the site, the UTC day, the truncated IP and the User-Agent, keyed with 32 random bytes that exist only in the gateway's memory and are replaced at each UTC day boundary (`services/ingest-web/internal/dailykey`). Once the day's key is gone, nobody — the platform, the tenant or whoever holds `APP_SECRET` — can recompute a past `session_id` or tell which sessions of different days belong to the same person. The token is stored in `session.distinct_id` while its UTC day lasts; the rollup job blanks it afterwards. During the current UTC day the link exists only in the gateway's memory. Sessions stored before the change keep the old derivation until retention removes them, or until `UMAMI_APP_SECRET` is changed and the old value destroyed (`docs/runbooks/secret-rotation.md`).
-- **What this does not settle:** the individual events are still stored for the retention period (7 days since decision 0019), grouped by an ID valid for one day, with browser, system, device class and country, plus the page path, the referrer and the time of each event. Whether that set is anonymous or still personal data is a legal conclusion, **not made here** (checklist, section 9).
-- Practical consequence for individual erasure: **there is no way to map a visitor's request ("erase my data") to database rows**, because neither the tenant nor the platform knows which `session_id` belongs to that person, and since decision 0018 nobody can compute it either. The proposed answer to such a request, to validate with legal counsel: after the UTC day of the visit ends, the platform holds no means to tie stored events to a person. The erasure paths that apply:
-  1. **Automatic retention:** events and sessions leave after 7 days (`services/rollup`, `docs/umami.md`). The aggregates that stay hold no row per visitor, so there is nothing in them to match to a person.
-  2. **Erase the whole site:** when the project is erased (`operator.sh erase-project`), all sites leave Umami (`DELETE /api/websites/:id`) with everything they collected, and their aggregates leave the `stellytics` database with the site rows (foreign key cascade).
-  3. **One specific visitor**, in the unlikely case that they present their `session_id` or an identifiable slice: a manual procedure by whoever administers the database (`DELETE` on `website_event`/`session` by `session_id`); no screen and no automatic process — recorded in the checklist in section 9.
-- **A request made on the day of the visit.** Until UTC midnight the link between a visitor and that day's sessions exists, but only inside the gateway's memory, as a key nobody can read; there is still no way to pick that person's rows. The link ends by itself at midnight, well inside the one month the GDPR gives to answer a request (art. 12(3)). When a request cannot wait, the operator can end it at once by restarting the gateway (`compose restart ingest-web`, [`runbooks/secret-rotation.md`](runbooks/secret-rotation.md)), at the cost of counting that day's returning visitors twice.
-- **Proposed handling of a visitor's erasure request** (to validate with legal counsel; the request reaches the tenant, who is the proposed controller, section 2): (1) record the date of the request; (2) if the visit was today (UTC) and the request is urgent, restart the gateway; otherwise nothing is needed; (3) answer that the platform stores no cookie or identifier for the visitor, that the events of a visit can no longer be tied to a person once the UTC day of the visit ends, and that they are deleted after 7 days, leaving only counts; (4) if the visitor wants no future collection, that is for the tenant's site to honour (the script has no opt-out; section 8); (5) erasing everything the site collected remains available to the tenant (paths 1 and 2 above).
-- Archiving a site (`site.archived_at`) stops ingestion and takes the site off the dashboards; erasing the collected data is the project erasure flow, which removes the site from Umami entirely.
+### 7.2 Why a visitor cannot be found from who they are
 
-**Portal users (controller: the platform):**
+- The browser stores no identifier, the gateway drops any `id` the client sends, and the full IP is not stored.
+- Umami 3.4.1 derives the `session_id` as `uuid5(sha512(website_id, ip, user_agent, salt, distinct_id, APP_SECRET))`, where `ip` is already truncated (checked in the source code, tag `v3.4.1`, `src/app/api/send/route.ts` and `src/lib/crypto.ts`). The salt is the hash of a date (`SALT_ROTATION=day`), so on its own it would let whoever holds `APP_SECRET` recompute an ID later.
+- Since [decision 0018](decisions.md#0018-daily-random-key-for-the-umami-session-id) the gateway fills `distinct_id` with a visitor token: an HMAC of the site, the UTC day, the truncated IP and the User-Agent, keyed with 32 random bytes that exist only in its memory and are replaced at each UTC day boundary (`services/ingest-web/internal/dailykey`). Once the key is gone, nobody can recompute a past `session_id` or tell that sessions of different days belong to the same person. The rollup job blanks the stored token after its day ends.
+- Sessions stored before that decision keep the old derivation until retention removes them, or until `UMAMI_APP_SECRET` is changed and the old value destroyed ([`runbooks/secret-rotation.md`](runbooks/secret-rotation.md)).
 
-- **Deleting one's own account has no page in this version.** The `/settings` page was removed with the signed-in pages (#186); the function remains (`deleteOwnAccount` in `src/lib/data/erasure.ts`) and its tests still run. Today an account is deleted from the server, with `operator.sh erase-project --owner-account`, which repeats the same steps. They delete, in order: the project's sites in Umami (if the user owns it), site/service/key rows, the API metrics (`api_metric_purge_tenant`, migration `0009`), the SCF read keys created by the user, and finally the user's row — session, password and membership go by cascade. The project stays in the database as `removed`, without data, and its history stays readable.
-- **Audit_log:** all of the user's actions (`tenant.purged`, the `account.deleted` itself and the earlier ones) get `actor_user_id = [erased]`, the only change the trigger accepts. The project's `status_changed_by` becomes null through the foreign key.
-- **Rectification (changing name or email), portability, restriction and objection: still have no screen or process.** Today the request is handled by hand by whoever administers the database; a documented process for data subject requests remains in the checklist (section 9, item 7).
-- **A request to correct data in the `audit_log`** remains impossible by design: the trigger accepts only the replacement of `actor_user_id` with the marker.
+**The exception is data the site itself sent.** If a path or an event property identifies someone (`/profile/maria`), that person's events can be found by that value while they exist. The guides tell sites not to send such data.
 
-**Administration script:** `operator.sh erase-project --slug <slug>` does the same erasure from the server, for whoever has SSH and sudo. It exists to repeat an erasure after a restore to a point in time (see "Known limits" below); it shows what it would erase and only erases with `--yes`, and `--owner-account` also deletes the owner's account.
+### 7.3 Answering a visitor's erasure request
 
-**SCF operator:** the "Erase project data" screen (`/operator/tenants/[id]`) was removed with the signed-in pages (#186); the function behind it remains (`purgeTenantData`). In this version the erasure runs only through the administration script above.
+The site is the controller and answers the visitor; whoever operates the instance is the processor and helps ([article 28(3)(e)](https://gdpr-info.eu/art-28-gdpr/)). The deadline is one month from receipt ([article 12(3)](https://gdpr-info.eu/art-12-gdpr/)).
 
-**Known limits of the flows:**
+1. **The site records the date of the request** and asks only whether the visitor can give a value that appears in the data, such as a page path with their name. It does not ask for an identity document: that would not help to find anything.
+2. **If the visitor gives such a value,** the site passes it to the operator, who deletes the matching rows by hand in the `umami` database (`event_data`, `website_event` and `session`, by `session_id`). There is no screen or command for this, and the procedure has not been rehearsed. Events older than 7 days are already gone.
+3. **If not,** nothing has to be deleted by hand. The site answers within the month that it cannot identify the visitor's events, and why; that individual events are deleted after 7 days; that only counts remain; and that the visitor may complain to a supervisory authority ([article 12(4)](https://gdpr-info.eu/art-12-gdpr/)).
+4. **If the visit was today (UTC) and the request cannot wait until midnight,** the operator restarts the gateway (`compose restart ingest-web`), which destroys the day's key at once. Visitors who return that day are counted twice.
 
-- **Backups:** erased data stays in the backups until it leaves the window (`WALG_RETAIN_FULL`, about 7 days with the defaults, section 6); there is no "erase in the backups too". A restore to the latest state replays the erasures; a restore to an earlier point in time brings back what was erased after that time. The steps after a restore are in [`runbooks/backup-and-restore.md`](runbooks/backup-and-restore.md): retention and the trimming of the sessions run again on their own, and a project erased after the restore's target time is erased again with `operator.sh erase-project` (it repeats the project erasure and, with `--owner-account`, the owner's account deletion). For visitor sessions the backups add no link: the gateway's daily key is never written to disk and `UMAMI_APP_SECRET` is not in the database, so a restored session ID is as unrecoverable as a live one, once the secret used before decision 0018 is destroyed.
-- **Concurrency:** the sites leave Umami before the database; if the database part fails, repeat the whole operation (the DELETE in Umami treats 404 as success). Events that arrive between the site's DELETE and completion are deleted by Umami along with the site.
-- **Projects with more than one member:** today there are no invites and each user belongs to a single project; deleting the owner's account erases their project. If invites are implemented, the rule needs review.
+Text the site can adapt for step 3:
 
-## 8. Jurisdictions: provisional list (proposal)
+> We measure visits with stellytics, which sets no cookie and stores no identifier in your browser. Your full IP address is never stored. We cannot tell which visits were yours, because the key that could link them to you exists only in memory and is destroyed at the end of each day (UTC). Individual visit records are deleted after 7 days; after that only totals remain. If you know of a page address or other value on our site that identifies you, send it to us and we will delete the records that contain it. You may also complain to your data protection authority.
 
-The issue asks for the list of jurisdictions where the solution would not be compliant without opt-in. **This criterion is met only partially:** there is no legal conclusion in the repository, and this document does not invent one. Below is a **provisional list, to validate with legal counsel**, which separates where there is a specific consent regime for device access (the starting point of the question) from what was not analysed.
+**Objection to future measurement** ([article 21](https://gdpr-info.eu/art-21-gdpr/)): the script has no opt-out and does not read browser signals such as Global Privacy Control. Until it does, the only way to honour an objection is for the site not to load the script for that visitor. Section 8 says where this matters most.
 
-What the code does, verified: the script neither writes nor reads a cookie, `localStorage` or `sessionStorage` and stores no identifier in the browser (`packages/tracker/src/tracker.ts`). It reads `navigator.language`, `screen`, `document.title` and `document.referrer` and sends them.
+### 7.4 What can be erased today
 
-**To review first (consent regime for device access, conclusion open):**
+| What | How | Who |
+|---|---|---|
+| Individual web events and their sessions | Automatic, after 7 days (`services/rollup`, [`umami.md`](umami.md)) | Nobody has to act |
+| Everything a project collected, counts included | `operator.sh erase-project --slug <slug>`: shows what it would erase, and erases only with `--yes`. The sites leave Umami (`DELETE /api/websites/:id`) and their counts leave with the site rows | The operator, at the project's request |
+| The project owner's account | The same command with `--owner-account` | The operator, at the owner's request |
+| One visitor's events, found by a value they give | By hand in the database (section 7.3, step 2) | The operator, at the site's request |
 
-| Jurisdiction | Point to review |
-|---|---|
-| EU/EEA (GDPR and ePrivacy directive, art. 5(3)) | Whether reading `language` and `screen` and sending truncated IP and `User-Agent` to Umami requires consent or a legal basis. **Open** |
-| Germany (TDDDG, formerly TTDSG) and France (CNIL guidance on audience measurement) | Their own guidance, with conditions for waiving consent. The conditions (such as a retention limit) **were not checked here**; the retention of Umami events (7 days, and 25 months for the aggregates, section 6) is already implemented, but the full list of conditions **was not checked against it** |
-| United Kingdom (UK GDPR and PECR) | Analogous regime, with ICO guidance; **not verified** |
+Archiving a site (`site.archived_at`) only stops ingestion and takes it off the dashboards; it erases nothing. The screens for deleting one's own account and for the SCF operator to erase a project were removed with the signed-in pages (#186); their functions (`deleteOwnAccount` and `purgeTenantData`, in `src/lib/data/erasure.ts`) and tests remain.
 
-**Not analysed** (they may have their own privacy or consent rules): Brazil (LGPD), California (CCPA/CPRA), Switzerland and other jurisdictions. Applicability and classification, including the fact that the code does not send data to advertising third parties (verified only in the gateway and the portal), do not replace that analysis.
+### 7.5 Portal accounts
 
-There is no basis in the repository to conclude, either way, whether consent is required or not. Each tenant that installs the script decides whether to show a notice or banner; this project does not offer opt-in.
+The platform is the controller. In this version accounts exist only when the admin command creates them (section 3.3).
 
-There is no transfer out of the VPS region by the code: the gateway only talks to the internal Umami. Tenants in another jurisdiction send visitor data to the region the operator chooses (section 6); this, and any transfer by sub-processors (SMTP, backup), needs analysis.
+- **Erasure** (`--owner-account`) deletes, in order: the project's sites in Umami, the site, service and key rows, the API metrics (`api_metric_purge_tenant`, migration `0009`), the SCF read keys the user created, and the user's row, with session, password and membership by cascade. The project row stays as `removed`, without data.
+- **`audit_log`:** every action of the user gets `actor_user_id = [erased]`, the only change the trigger accepts. Other content of the log cannot be corrected, by design.
+- **Access, rectification, portability, restriction and objection:** no screen. Whoever operates the instance handles the request by hand in the `stellytics` database, within the same one-month deadline.
 
-## 9. Checklist of what to verify with legal counsel
+### 7.6 Known limits
 
-1. Operating legal entity, roles from section 2 and DPA with tenants (and with the SCF).
-2. Qualification of truncated IP (/24, /48) plus User-Agent as personal data or not.
-3. Need for consent per jurisdiction (section 8).
-4. ~~Retention of Umami events and conclusion on the permanent `audit_log`.~~ Implemented (#154, #198): 7 days for events and 25 months for the aggregates (`docs/umami.md`) and `audit_log` anonymized on account deletion (sections 3.4 and 7). **Missing:** the legal validation of both periods, of the aggregates as anonymous data (including values seen once) and of the marker.
-5. Sub-processors: the VPS and S3 storage providers (to be chosen), the SMTP provider and, if any, the monitoring one.
-6. Portal privacy notice and template text for tenants.
-7. Process for data subject requests: **still open** — automatic erasure exists (section 7), but there is no documented process for individual requests (rectification, portability, one specific visitor). For visitors, decision 0018 gives the technical basis of the answer (no link after the day ends); the wording and whether it is sufficient **need legal validation**.
-8. How Umami derives and persists the `session_id` and the other session fields (truncated IP, `User-Agent`, salt), and whether that allows or waives an erasure flow for visitors. **Derivation checked in the v3.4.1 source code** (section 7): `uuid5(sha512(website_id, ip, user_agent, salt, distinct_id, APP_SECRET))`, salt rotating monthly, daily since decision 0018 (`SALT_ROTATION=day`). Since decision 0018 `distinct_id` is the gateway's daily token, so the ID cannot be recomputed after the day ends. **Missing:** the legal conclusion on the set, and on whether day-scoped IDs with stored events count as anonymous.
-9. `audit_log` trigger and requests for correction or erasure (section 3.4): **partially resolved** — the only accepted change is anonymization on account deletion; correcting content remains impossible by design.
+- **Backups:** erased data stays in the backups until it leaves the window (`WALG_RETAIN_FULL`, about 7 days with the defaults, section 6). A restore to the latest state replays the erasures; a restore to an earlier point in time brings back what was erased after it, and the steps in [`runbooks/backup-and-restore.md`](runbooks/backup-and-restore.md) erase it again. Restored session IDs are as unrecoverable as live ones, once the secret used before decision 0018 is destroyed.
+- **Interrupted erasure:** the sites leave Umami before the database. If the database part fails, run the command again (a 404 from Umami counts as success).
+- **Projects with more than one member:** today each project has one. If invites are implemented, the rule that deleting the owner erases the project needs review.
+
+## 8. Jurisdictions: where opt-in is needed
+
+RFP 3.2 asks for the jurisdictions where the solution would not be compliant without end-user opt-in. This section answers with the project's position, from the sources linked below, read on 15 December 2026. It is not legal advice, and it holds only for the configuration described here.
+
+### 8.1 What the answer depends on
+
+Two sets of rules apply, and not using cookies settles only part of the first:
+
+- **Access to the visitor's device.** Article 5(3) of the ePrivacy Directive asks for consent to store or read information on a device, with narrow exceptions. The script stores nothing, but it reads `navigator.language`, `screen`, `document.title`, `document.referrer` and the page address, and sends them. The EDPB says JavaScript that makes the browser send such information falls within the article ([Guidelines 2/2023](https://www.edpb.europa.eu/system/files/2024-10/edpb_guidelines_202302_technical_scope_art_53_eprivacydirective_v2_en_0.pdf), version 2, paragraph 33), even when the gateway discards part of it on arrival. Each country decides how its exceptions treat audience measurement.
+- **Processing of personal data.** Under the GDPR and similar laws, the position is that the site relies on its legitimate interest in knowing how its pages are used, not on consent. This requires informing visitors and honouring objections.
+
+The position assumes that the site uses stellytics **only to measure its own audience**, sends no personal data in paths or custom events, and does not combine the data with other sources. A site that does otherwise needs its own assessment, in any country.
+
+### 8.2 Position per jurisdiction
+
+| Jurisdiction | Compliant without opt-in? | Why | What the site must do |
+|---|---|---|---|
+| **France** | **Yes**, with the conditions met | The CNIL exempts audience measurement done only for the site, producing anonymous statistics, with no cross-site tracking and no combination or transfer of personal data ([guidelines of 17 September 2020](https://www.cnil.fr/sites/default/files/atoms/files/lignes_directrices_de_la_cnil_sur_les_cookies_et_autres_traceurs.pdf), paragraphs 50 and 51). A provider may serve several sites if each one's data is kept apart. It recommends keeping the data for at most 25 months ([CNIL, 4 July 2025](https://www.cnil.fr/fr/cookies-et-autres-traceurs/regles/cookies-solutions-pour-les-outils-de-mesure-daudience)) | Inform visitors in the privacy policy |
+| **Germany** | **No** | Section 25 of the [TDDDG](https://www.gesetze-im-internet.de/ttdsg/__25.html) has no exception for audience measurement. The authorities decline to exempt it in general, and say even simple visitor counts are not automatically part of the service the user asked for ([DSK guidance, version 1.2](https://www.datenschutzkonferenz-online.de/media/oh/OH_Digitale_Dienste.pdf), paragraphs 87 to 90). The rule applies even to data that is not personal (paragraph 26) | Load the script only after opt-in |
+| **Rest of the EU/EEA** | **Treated as no** | The directive itself has no exception for audience measurement. Other authorities may have one, as France does, but they were not checked | Load the script only after opt-in, unless the national authority exempts this use |
+| **United Kingdom** | **Not as shipped** | Since 5 February 2026 there is an exception for statistics used to improve one's own service. It requires clear information and a simple, free way to object, which the script does not offer (secondary sources: [1](https://neobadger.com/resources/counting-heads-without-asking-the-uks-new-analytics-cookie-exemption/), [2](https://pandectes.io/blog/uk-duaa-implementation-what-changes-for-consent-and-cookies/); the Act and the ICO guidance could not be opened) | Inform visitors and offer its own opt-out that stops the script from loading; otherwise, opt-in |
+| **Switzerland** | **Not as shipped** | Opt-in is not the general rule, but article 45c of the Telecommunications Act requires telling visitors the purpose and letting them refuse ([FDPIC guide, version 1.1, 6 October 2025](https://www.edoeb.admin.ch/dam/de/sd-web/brLL9rM3ny9d/Leitfaden%20des%20ED%C3%96B%20betreffend%20Datenbearbeitungen%20mittels%20Cookies%20und%20%C3%A4hnlichen%20Technologien%20V.%201.1%20vom%2006.10.2025_DE.pdf), sections 2.1, 3.7.2 and 3.8.2) | The same as in the United Kingdom |
+| **Brazil** | **Yes**, with information and a way to object | The ANPD accepts legitimate interest for audience measurement with aggregated data, no profiles and no combination with other tracking. Its example offers the visitor a way to object ([cookie guide, October 2022](https://www.gov.br/anpd/pt-br/centrais-de-conteudo/materiais-educativos-e-publicacoes/guia-orientativo-cookies-e-protecao-de-dados-pessoais.pdf), example 4) | Inform visitors and handle objections (section 7.3) |
+| **California** | **Yes** | The law works by opt-out of the sale or sharing of data ([Attorney General](https://oag.ca.gov/privacy/ccpa)), and the duty to honour Global Privacy Control is on businesses that sell or share it ([CCPA regulations](https://cppa.ca.gov/regulations/pdf/ccpa_regs_coic.pdf), section 7025). stellytics does neither | Inform visitors in the privacy policy, if the law applies to the business |
+
+**Any jurisdiction not in the table was not checked.** A site with visitors there must not assume that opt-in is unnecessary.
+
+### 8.3 What this means in practice
+
+- **A site with visitors across Europe** should load the script only after opt-in, at least for visitors outside France. Nothing is sent before the script loads, so adding the tag after the choice is enough. The choice takes effect on the next page load if the script is already running.
+- **stellytics has no consent mode, opt-out or Global Privacy Control support.** The site provides the notice and the choice. An opt-out in the script is what the United Kingdom and Switzerland rows are missing; it would not change the answer for Germany.
+- **The weakest point of the French position** is that SCF operators also see each project's totals (section 5), while the exemption is for measurement done on the site's behalf alone. The position relies on those totals holding no personal data.
+- **The EU rules may change.** The Commission proposed in 2025 to exempt a site's own audience measurement from consent, and the Council agreed a negotiating position on 21 October 2026 that keeps that exemption; the Parliament had not adopted its own ([secondary source](https://lawandtechnology.eu/en/digital-omnibus-council-mandate-personal-data-cookies-incidents/)). Nothing changes until it is law.
+
+### 8.4 Transfers
+
+The code sends no visitor data outside the operator's server: the gateway talks only to the internal Umami, and Umami's telemetry is off (`DISABLE_TELEMETRY` in `infra/compose/prod.yaml`). Where the server is matters too. The proof of concept runs in Brazil, so a European site using it would send its visitors' data outside the EU. The Commission recognised Brazil's protection as adequate on 26 January 2026 ([Implementing Decision (EU) 2026/179](https://eur-lex.europa.eu/eli/dec_impl/2026/179/oj/eng)), so this transfer needs no extra safeguard, but the site must tell its visitors about it. Production moves to an EU region in Tranche 1 (section 6).
+
+## 9. Positions taken and what is still open
+
+**Settled in this document:**
+
+| Question | Position | Section |
+|---|---|---|
+| Are individual events personal data? | Yes, for the 7 days they exist | 7.1 |
+| Are the counts personal data? | No, with the limits stated | 7.1 |
+| How is a visitor's erasure request answered? | Four steps, within one month | 7.3 |
+| Where is opt-in needed? | Germany and, by default, the rest of the EU/EEA except France. The United Kingdom and Switzerland, unless the site offers an opt-out | 8.2 |
+| How long is data kept? | 7 days for events, 25 months for counts | 6 |
+
+**Open, and who closes it:**
+
+| Item | Who | When |
+|---|---|---|
+| Name the legal entity that operates the instance | Operator | Before the first real project |
+| Data processing agreement with each project, covering what the SCF sees | Operator and SCF | Before the first real project |
+| List of sub-processors: server, backup storage and, if used, email and monitoring | Operator | Before the first real project |
+| Move production to an EU region | Operator | Tranche 1 |
+| Write the data incident notification procedure ([`runbooks/vulnerabilities.md`](runbooks/vulnerabilities.md)) | Operator | Before the first real project |
+| Privacy notice of the portal | Operator | Before the portal has accounts again |
+| Read the UK Act and the ICO guidance, known here only from secondary sources | Maintainers | Before a project with UK visitors relies on section 8.2 |
+| Decide whether the script gets an opt-out | Maintainers | Before telling UK or Swiss sites that the script works without opt-in |
+| Review sections 8 and 9 when the law or the collected data changes | Maintainers | At each change |
+
+A lawyer's review of these positions is still advisable before production. It is not a step each project has to repeat: a project that keeps to the configuration in section 8.1 can start from the table in section 8.2.
 
 ## 10. Files checked
 

@@ -78,7 +78,7 @@ On the same run, the job also trims what each session stores beyond the RFP's me
 
 Umami writes these columns only when it creates the session (`insert ... on conflict do nothing`) and never reads them back to accept an event, so later events of the same visitor still land in the same session (checked on the local stack with Umami 3.4.1). What stays per session: browser, operating system, device class and country. The same test covers it.
 
-The value of 7 days is recorded in `docs/privacy.md` (section 6), pending validation with legal counsel (checklist in section 9). A failed web run is logged (`web run failed`) and, if it lasts two intervals, turns the `rollup` healthcheck red.
+The value of 7 days is recorded in `docs/privacy.md` (section 6), with the reasons in section 7. A failed web run is logged (`web run failed`) and, if it lasts two intervals, turns the `rollup` healthcheck red.
 
 ### Shortening the retention on an existing install
 

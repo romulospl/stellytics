@@ -27,6 +27,6 @@ Visitor events are pseudonymised at collection: the session ID depends on a rand
 ## What you control
 
 - Paths, routes and custom event properties are defined by your project. Keep personal data out of them.
-- Because the script uses no cookies, it needs no consent banner by itself. The legal decision is your project's.
+- The script uses no cookies, but some countries still ask for consent or an opt-out. [Where opt-in is needed](../privacy.md#8-jurisdictions-where-opt-in-is-needed) lists them and what your site has to do in each.
 
 The full analysis is in [the privacy document](../privacy.md), which is not legal advice.

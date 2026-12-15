@@ -85,7 +85,7 @@ The value of 7 days is recorded in `docs/privacy.md` (section 6), with the reaso
 Installs from before #198 have `UMAMI_RETENTION_DAYS=183` in `.env.production`, and `deploy.sh` keeps it. The raw events are the only copy until the aggregates exist, and deleting them cannot be undone, so:
 
 1. Deploy with the value unchanged. The first run backfills every day Umami still holds; wait for `web days compacted` in `compose logs rollup`.
-2. Compare every compacted day with the raw events. It changes nothing and exits with 1 if any day differs:
+2. Compare every compacted day with the raw events. It changes nothing and exits with 1 if any day differs. Days with visits erased by `operator.sh erase-visitor` also differ, since the counts stay; `audit_log` shows when that was (`visitor.erased`):
 
    ```bash
    docker compose --env-file .env.production -f infra/compose/prod.yaml exec rollup /rollup -check-web

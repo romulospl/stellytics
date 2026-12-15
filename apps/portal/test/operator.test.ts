@@ -191,7 +191,11 @@ describe("admin command: erase-project", () => {
     const owner = await createUser();
     await db.insert(tenantMember).values({ tenantId: t.id, userId: owner.id, role: "owner" });
     const umamiWebsiteId = randomUUID();
-    await db.insert(site).values({ tenantId: t.id, name: "Site", domain: `${t.slug}.example`, umamiWebsiteId });
+    const [s] = await db
+      .insert(site)
+      .values({ tenantId: t.id, name: "Site", domain: `${t.slug}.example`, umamiWebsiteId })
+      .returning();
+    await sql`INSERT INTO web_metric_day VALUES (${s!.id}, ${t.id}, '2026-01-10', 3, 2, 2, 1, 10)`;
     const [service] = await db.insert(apiService).values({ tenantId: t.id, name: "api" }).returning();
     await sql`
       INSERT INTO api_metric_1m (bucket_start, tenant_id, api_service_id, route, method, status_code,
@@ -203,10 +207,12 @@ describe("admin command: erase-project", () => {
 
   async function left(tenantId: string) {
     const [metrics] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM api_metric_1m WHERE tenant_id = ${tenantId}`;
+    const [web] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM web_metric_day WHERE tenant_id = ${tenantId}`;
     return {
       sites: (await db.select().from(site).where(eq(site.tenantId, tenantId))).length,
       services: (await db.select().from(apiService).where(eq(apiService.tenantId, tenantId))).length,
       metrics: metrics!.n,
+      webDays: web!.n,
     };
   }
 
@@ -231,7 +237,7 @@ describe("admin command: erase-project", () => {
       expect(result.out).toContain("1 site(s)");
       expect(result.out).toContain("Nothing was erased");
       expect(umami.requests).toEqual([]);
-      expect(await left(p.tenant.id)).toEqual({ sites: 1, services: 1, metrics: 1 });
+      expect(await left(p.tenant.id)).toEqual({ sites: 1, services: 1, metrics: 1, webDays: 1 });
     } finally {
       await umami.close();
     }
@@ -248,7 +254,7 @@ describe("admin command: erase-project", () => {
     } finally {
       await umami.close();
     }
-    expect(await left(p.tenant.id)).toEqual({ sites: 0, services: 0, metrics: 0 });
+    expect(await left(p.tenant.id)).toEqual({ sites: 0, services: 0, metrics: 0, webDays: 0 });
     const [row] = await db.select().from(tenant).where(eq(tenant.id, p.tenant.id));
     expect(row).toMatchObject({ status: "removed", statusChangedBy: null });
     expect(row!.statusReason).toContain("administration script");
@@ -273,7 +279,7 @@ describe("admin command: erase-project", () => {
     } finally {
       await umami.close();
     }
-    expect(await left(p.tenant.id)).toEqual({ sites: 0, services: 0, metrics: 0 });
+    expect(await left(p.tenant.id)).toEqual({ sites: 0, services: 0, metrics: 0, webDays: 0 });
     expect(await db.select().from(user).where(eq(user.id, p.owner.id))).toEqual([]);
     expect(await db.select().from(tenantMember).where(eq(tenantMember.tenantId, p.tenant.id))).toEqual([]);
     const entries = await db.select().from(auditLog).where(eq(auditLog.tenantId, p.tenant.id));
@@ -296,7 +302,7 @@ describe("admin command: erase-project", () => {
     const unset = await script("operator.mjs", ["erase-project", "--slug", p.tenant.slug, "--yes"], { UMAMI_URL: "" });
     expect(unset.code).toBe(1);
     expect(unset.out).toContain("UMAMI_URL and UMAMI_API_KEY");
-    expect(await left(p.tenant.id)).toEqual({ sites: 1, services: 1, metrics: 1 });
+    expect(await left(p.tenant.id)).toEqual({ sites: 1, services: 1, metrics: 1, webDays: 1 });
     expect(await db.select().from(auditLog).where(eq(auditLog.tenantId, p.tenant.id))).toEqual([]);
   });
 

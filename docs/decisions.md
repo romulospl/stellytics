@@ -22,6 +22,7 @@ The architecture decisions of stellytics (formerly ADRs), one short section each
 | [0016](#0016-production-on-a-vps) | Production on one VPS | In force |
 | [0017](#0017-operator-invites) | Operator invites | In force in the code; disabled since #186 |
 | [0018](#0018-daily-random-key-for-the-umami-session-id) | Daily random key for the Umami session ID | In force |
+| [0019](#0019-web-aggregates) | Long-term web aggregates, short raw retention | In force |
 
 ## 0001. Base tool
 
@@ -134,6 +135,15 @@ Replaced by [0014](#0014-infra-in-docker-compose). Nginx with Certbot on the hos
 - **Why:** Umami derives the session ID from the site, the truncated IP, the User-Agent, a salt computed from the date and `APP_SECRET`. Nothing in it is random, so whoever holds the secret could recompute a visitor's ID months later; that makes the stored events personal data that nobody can reliably match to a person asking for erasure. With the daily key gone, a past ID cannot be recomputed by anyone. RFP 3.2 asks to minimize the set of users who can exercise the right to erasure and accepts limits on unique-visitor tracking across sessions; it asks for geography at country level only.
 - **Consequences:** unique visitors are counted per UTC day (a person who returns on five days counts five times in a longer period); a visit that crosses UTC midnight becomes two sessions; a gateway restart draws a new key, so that day's visitors may count twice; the key is per process, so more than one gateway instance would need a shared key. Individual events are still stored for the retention period, grouped by an ID that is valid for one day; whether that is anonymous data is a legal conclusion ([`privacy.md`](privacy.md), sections 7 and 9).
 - **Data stored before this decision** keeps the old, recomputable IDs until retention removes it. Changing `UMAMI_APP_SECRET` once at the cut-over, and destroying the old value, makes those IDs unrecoverable at once ([`runbooks/secret-rotation.md`](runbooks/secret-rotation.md)).
+
+## 0019. Web aggregates
+
+- `services/rollup` turns each closed UTC day of Umami's events into counts in the `stellytics` database: totals per site and day, page views and visitors per site and hour, and referrer, country, device, browser, custom event and wallet per site and day. No visitor or session ID, IP, User-Agent or URL.
+- Aggregates are kept for **25 months**, like the API metrics, or until the project is erased. Raw events are kept for **7 days** (before: 183), and never deleted before their day is compacted.
+- The portal reads closed days from the aggregates and the current day, and the 24-hour view, from Umami.
+- The job reads the `umami` database with SQL instead of calling the API: one snapshot for all sites, no 100- or 500-row limits and no API key in the job. The cost is depending on the 3.4.1 schema, which the pruning already did; a CI test compares the result with the API.
+- **Why:** RFP 3.2 asks for the metrics "for selectable time ranges" and to minimize who can exercise the right to erasure. Statistics should outlive the events, and the events are the part that may be personal data.
+- **Consequences:** it relies on decision 0018 (visitors of different days can be added up). The comparison with the previous period estimates that period's first, partial day. Statistics the aggregates do not hold (for example, pages) cannot be computed later for days past the raw retention. Values seen once, such as a rare referrer, stay as a count of 1; whether the aggregates are anonymous is part of the legal checklist ([`privacy.md`](privacy.md), section 9).
 
 ## Adding a decision
 

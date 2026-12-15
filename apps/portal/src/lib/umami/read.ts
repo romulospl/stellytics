@@ -20,6 +20,27 @@ export type Totals = {
   totaltime: number;
 };
 
+export function addTotals(a: Totals, b: Totals): Totals {
+  return {
+    pageviews: a.pageviews + b.pageviews,
+    visitors: a.visitors + b.visitors,
+    visits: a.visits + b.visits,
+    bounces: a.bounces + b.bounces,
+    totaltime: a.totaltime + b.totaltime,
+  };
+}
+
+// Items to ask Umami for when its list is added to the aggregates' (#198): an
+// item outside its top 10 may be in the sum's. It is Umami's own default.
+export const MERGE_LIMIT = 500;
+
+// Adds up lists of the same dimension, from most to least frequent.
+export function mergePoints(lists: Point[][]): Point[] {
+  const sum = new Map<string, number>();
+  for (const list of lists) for (const p of list) sum.set(p.x ?? "", (sum.get(p.x ?? "") ?? 0) + Number(p.y));
+  return [...sum].map(([x, y]) => ({ x, y })).sort((a, b) => b.y - a.y || a.x.localeCompare(b.x));
+}
+
 export type SiteStats = Totals & { comparison: Totals };
 
 export type Point = { x: string | null; y: number };

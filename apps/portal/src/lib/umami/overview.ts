@@ -1,8 +1,20 @@
 import "server-only";
 import type { DemoContext, OperatorContext } from "../access";
 import { type ActiveTenantSites, listActiveTenantSites, listDemoTenantSites } from "../data/operator/sites";
+import { readOperatorWebAggregates } from "../data/operator/web-metrics";
+import { liveFrom, readTenantWebAggregates, type SiteAggregates } from "../data/web-metrics";
 import type { Period } from "../period";
-import { type Breakdown, BREAKDOWNS, readBreakdown, readStats, type Totals } from "./read";
+import {
+  addTotals,
+  type Breakdown,
+  BREAKDOWNS,
+  MERGE_LIMIT,
+  mergePoints,
+  type Point,
+  readBreakdown,
+  readStats,
+  type Totals,
+} from "./read";
 import type { RankedItem } from "./stats";
 
 // Global SCF web dashboard (#29): the metrics of all active projects and the
@@ -14,33 +26,27 @@ import type { RankedItem } from "./stats";
 // with several sites sums the sites (visitors too: Umami counts sessions per
 // site).
 //
+// Since #198 the closed days come from the aggregates in the stellytics
+// database, one read for all the sites, and Umami answers only for the rest of
+// the period (src/lib/data/web-metrics.ts).
+//
 // Cost: the table makes one call (/stats) per site and the comparison, 5 per
 // site of the chosen projects. All of them go through the same limiter, which
 // counts HTTP calls (not sites): at most MAX_PARALLEL reads of the global
 // dashboards at the same time in the process, adding up the table, the
 // comparison and other operators opening the page. For the pilots that is
-// enough; with hundreds of sites, reading the Umami database directly or
-// storing a summary changes ADR 0002 and becomes a new ADR.
+// enough; with hundreds of sites, the open day would need a summary too.
 
 export const MAX_PARALLEL = 8;
 export const COMPARE_MIN = 2;
 export const COMPARE_MAX = 4;
 export const COMPARE_TOP = 5;
-// Each site contributes the first 10 rows of each list; the sum across sites
-// is an approximation when an item falls outside the top 10 of some site.
+// Without aggregates, each site contributes the first 10 rows of each list; the
+// sum across sites is an approximation when an item falls outside the top 10 of
+// some site.
 const SITE_TOP = 10;
 
 const ZERO: Totals = { pageviews: 0, visitors: 0, visits: 0, bounces: 0, totaltime: 0 };
-
-function add(a: Totals, b: Totals): Totals {
-  return {
-    pageviews: a.pageviews + b.pageviews,
-    visitors: a.visitors + b.visitors,
-    visits: a.visits + b.visits,
-    bounces: a.bounces + b.bounces,
-    totaltime: a.totaltime + b.totaltime,
-  };
-}
 
 // Semaphore: at most `limit` calls in progress. A slot is only released when
 // the call finishes (with success or error), so a quick failure does not make
@@ -81,21 +87,42 @@ function aggregate(project: ActiveTenantSites, results: PromiseSettledResult<Sit
   const ok = results.map((r) => (r as PromiseFulfilledResult<SiteResult>).value);
   return {
     ...base,
-    totals: ok.reduce((sum, r) => add(sum, r.totals), ZERO),
-    previous: ok.reduce((sum, r) => add(sum, r.previous), ZERO),
+    totals: ok.reduce((sum, r) => addTotals(sum, r.totals), ZERO),
+    previous: ok.reduce((sum, r) => addTotals(sum, r.previous), ZERO),
   };
 }
 
-async function siteTotals(umamiWebsiteId: string, period: Period): Promise<SiteResult> {
-  const { comparison, ...totals } = await limited(() => readStats(umamiWebsiteId, period));
-  return { totals, previous: comparison };
+type SiteIds = { siteId: string; umamiWebsiteId: string };
+
+// What the aggregates hold for the sites and the period left to read from Umami.
+type Closed = { rest: Period; bySite: Map<string, SiteAggregates> };
+type ReadAggregates = (siteIds: string[], period: Period, until: Date) => Promise<Map<string, SiteAggregates>>;
+
+async function readClosed(read: ReadAggregates, sites: SiteIds[], period: Period): Promise<Closed | null> {
+  const live = await liveFrom(period);
+  if (!live) return null;
+  return { rest: { ...period, startAt: live }, bySite: await read(sites.map((s) => s.siteId), period, live) };
+}
+
+async function siteTotals(site: SiteIds, period: Period, closed: Closed | null): Promise<SiteResult> {
+  const { comparison, ...totals } = await limited(() => readStats(site.umamiWebsiteId, closed?.rest ?? period));
+  if (!closed) return { totals, previous: comparison };
+  const aggregates = closed.bySite.get(site.siteId)!;
+  return { totals: addTotals(aggregates.totals, totals), previous: aggregates.previous };
+}
+
+async function siteList(site: SiteIds, type: Breakdown, period: Period, closed: Closed | null): Promise<Point[]> {
+  if (!closed) return limited(() => readBreakdown(site.umamiWebsiteId, type, period, SITE_TOP));
+  const points = await limited(() => readBreakdown(site.umamiWebsiteId, type, closed.rest, MERGE_LIMIT));
+  const days = closed.bySite.get(site.siteId)!.dimensions.filter((d) => d.dimension === type);
+  return mergePoints([days.map((d) => ({ x: d.value, y: d.count })), points]);
 }
 
 export async function getWebOverview(
   ctx: OperatorContext,
   period: Period,
 ): Promise<{ projects: ProjectWebStats[]; unavailable: number }> {
-  return webOverview(await listActiveTenantSites(ctx), period);
+  return webOverview(await listActiveTenantSites(ctx), period, (...args) => readOperatorWebAggregates(ctx, ...args));
 }
 
 // Same numbers for the public demo's operator view: the Umami IDs come only
@@ -104,15 +131,17 @@ export async function getDemoWebOverview(
   ctx: DemoContext,
   period: Period,
 ): Promise<{ projects: ProjectWebStats[]; unavailable: number }> {
-  return webOverview(await listDemoTenantSites(ctx), period);
+  return webOverview(await listDemoTenantSites(ctx), period, (...args) => readTenantWebAggregates(ctx, ...args));
 }
 
 async function webOverview(
   projects: ActiveTenantSites[],
   period: Period,
+  readAggregates: ReadAggregates,
 ): Promise<{ projects: ProjectWebStats[]; unavailable: number }> {
-  const sites = projects.flatMap((p) => p.sites.map((s) => ({ tenantId: p.tenantId, umamiWebsiteId: s.umamiWebsiteId })));
-  const results = await Promise.allSettled(sites.map((s) => siteTotals(s.umamiWebsiteId, period)));
+  const sites = projects.flatMap((p) => p.sites.map((s) => ({ tenantId: p.tenantId, ...s })));
+  const closed = await readClosed(readAggregates, sites, period);
+  const results = await Promise.allSettled(sites.map((s) => siteTotals(s, period, closed)));
 
   const rows = projects.map((p) =>
     aggregate(
@@ -136,13 +165,10 @@ export function pickComparable(projects: { tenantId: string }[], requested: stri
   return [...new Set(requested)].filter((id) => active.has(id)).slice(0, COMPARE_MAX);
 }
 
-function mergeRanked(lists: { x: string | null; y: number }[][]): RankedItem[] {
-  const sum = new Map<string, number>();
-  for (const list of lists) for (const p of list) sum.set(p.x ?? "", (sum.get(p.x ?? "") ?? 0) + Number(p.y));
-  return [...sum]
-    .map(([name, visitors]) => ({ name, visitors }))
-    .sort((a, b) => b.visitors - a.visitors || a.name.localeCompare(b.name))
-    .slice(0, COMPARE_TOP);
+function mergeRanked(lists: Point[][]): RankedItem[] {
+  return mergePoints(lists)
+    .slice(0, COMPARE_TOP)
+    .map((p) => ({ name: p.x ?? "", visitors: p.y }));
 }
 
 // Side-by-side comparison: the 7 metrics of 2 to 4 active projects. Unknown
@@ -159,13 +185,14 @@ export async function compareProjects(
   const chosen = ids.map((id) => projects.find((p) => p.tenantId === id)!);
 
   // Each site makes 5 calls, all through the shared limiter.
-  type SiteFull = SiteResult & { lists: { x: string | null; y: number }[][] };
-  const sites = chosen.flatMap((p) => p.sites.map((s) => ({ tenantId: p.tenantId, umamiWebsiteId: s.umamiWebsiteId })));
+  type SiteFull = SiteResult & { lists: Point[][] };
+  const sites = chosen.flatMap((p) => p.sites.map((s) => ({ tenantId: p.tenantId, ...s })));
+  const closed = await readClosed((...args) => readOperatorWebAggregates(ctx, ...args), sites, period);
   const results = await Promise.allSettled(
     sites.map(async (s): Promise<SiteFull> => {
       const [totals, ...lists] = await Promise.all([
-        siteTotals(s.umamiWebsiteId, period),
-        ...BREAKDOWNS.map((type) => limited(() => readBreakdown(s.umamiWebsiteId, type, period, SITE_TOP))),
+        siteTotals(s, period, closed),
+        ...BREAKDOWNS.map((type) => siteList(s, type, period, closed)),
       ]);
       return { ...totals, lists };
     }),

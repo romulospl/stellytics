@@ -37,7 +37,8 @@ export type PurgeResult = { sites: number };
 
 // Erases a tenant's collected data: sites in Umami (archived ones included),
 // site, service and key rows and the API metrics in the three tables
-// (api_metric_purge_tenant, migration 0009). When the tenant is not yet
+// (api_metric_purge_tenant, migration 0009). The web aggregates (#198) go with
+// the site rows, by the cascade of their foreign key. When the tenant is not yet
 // `removed`, marks it as removed with the given reason. Called by the
 // operator (purgeRemovedTenant) and by the erasure of one's own account.
 export async function purgeTenantData(input: {

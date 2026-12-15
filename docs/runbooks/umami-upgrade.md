@@ -19,6 +19,7 @@ Umami is the base tool ([ADR 0001](../decisions.md#0001-base-tool)) and runs **w
 2. Run in the local environment (`docker compose up -d --wait`, with the override `-f compose.yaml -f infra/compose/umami-port.yaml` when you need the interface):
    - `pnpm --filter @stellytics/portal test` (the portal's Umami is a fake; it tests the client contract);
    - the gateway e2e (`services/ingest-web/e2e/`, which also covers `TestRecorderRecordsNothing`) and the ones in `examples/e2e`: the CI `compose` job runs all of them against the real Umami, and it is what decides;
+   - the parity of the web aggregates (`TestE2EWebParity` in `services/rollup`, same CI job): the rollup reads Umami's tables with SQL, so a schema change breaks it first;
    - the portal isolation test (`apps/portal/test/isolation.test.ts`) and the collector/ingestion one that CI already runs.
 3. If the dashboard uses a new Umami response (`/stats`, `/pageviews`, `/metrics`), compare its shape in the new version with `apps/portal/src/lib/umami/` and with the fake Umami (`apps/portal/test/fake-umami.ts`); remember that in the 3.4.1 `/metrics` the `y` counts visitors.
 4. Check `docs/umami.md` (recorder off, port closed) and adjust names that changed.

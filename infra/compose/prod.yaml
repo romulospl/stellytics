@@ -222,8 +222,8 @@ services:
     logging: *logging
     networks: [internal]
 
-  # Rollup 1m -> 1h -> 1d and retention of the API metrics (#34) and of the
-  # web events in Umami (#154).
+  # Rollup 1m -> 1h -> 1d and retention of the API metrics (#34); web aggregates
+  # and retention of the raw web events in Umami (#198).
   rollup:
     build:
       context: ../..
@@ -234,11 +234,11 @@ services:
       DATABASE_URL: postgresql://stellytics:${STELLYTICS_DB_PASSWORD:?}@postgres:5432/stellytics
       ROLLUP_INTERVAL: ${ROLLUP_INTERVAL:-15m}
       ROLLUP_LOOKBACK: ${ROLLUP_LOOKBACK:-48h}
-      # Retention of the web events in Umami (#154): the same job deletes events and
-      # sessions older than UMAMI_RETENTION_DAYS (default, about six
-      # months; docs/umami.md). The same user of the umami database, owner of the tables.
+      # Web aggregates (#198): the same job compacts each closed day of Umami's
+      # events and then deletes the raw ones older than UMAMI_RETENTION_DAYS
+      # (docs/umami.md). The same user of the umami database, owner of the tables.
       UMAMI_DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:?}@postgres:5432/umami
-      UMAMI_RETENTION_DAYS: ${UMAMI_RETENTION_DAYS:-183}
+      UMAMI_RETENTION_DAYS: ${UMAMI_RETENTION_DAYS:-7}
     depends_on:
       postgres:
         condition: service_healthy

@@ -53,7 +53,7 @@ If the key **leaks**, the response (still **not tested**) is: create a new bucke
 
 A restore to `LATEST` replays every archived WAL segment, so what was erased before the failure stays erased. A restore **to an earlier point in time** (`TARGET`) brings back whatever was erased after that time. In both cases:
 
-1. **Retention and session trimming run again on their own.** The rollup job starts with the stack and, on its first run (`ROLLUP_INTERVAL`, 15 minutes by default), deletes the web events older than `UMAMI_RETENTION_DAYS` and blanks the region, city, screen and language of the sessions, and the visitor tokens of past days. Confirm in `compose logs rollup`: `Umami retention finished`, and `Umami sessions trimmed` when there was something to trim.
+1. **Retention and session trimming run again on their own.** The rollup job starts with the stack and, on its first run (`ROLLUP_INTERVAL`, 15 minutes by default), compacts the closed days the restored database had not compacted yet, deletes the web events older than `UMAMI_RETENTION_DAYS` and blanks the region, city, screen and language of the sessions, and the visitor tokens of past days. Confirm in `compose logs rollup`: `Umami retention finished`, and `Umami sessions trimmed` when there was something to trim.
 2. **Visitor sessions need nothing.** The gateway draws a new daily key at start (decision 0018), and the restored session IDs cannot be recomputed, provided the `UMAMI_APP_SECRET` in use before the cut-over of decision 0018 was destroyed ([secret rotation](secret-rotation.md)).
 3. **Point in time only: erasures made after `TARGET` come back.** Before the restore, while the current database still opens, save the list of what was erased since `TARGET` (run it against the database that is about to be replaced, or against a copy started from `postgres.before-*`):
 
@@ -71,7 +71,7 @@ A restore to `LATEST` replays every archived WAL segment, so what was erased bef
    ./operator.sh erase-project --slug <slug> --owner-account --yes   # for an account.deleted row
    ```
 
-   It does what "Erase project data" does in the portal (sites in Umami, site, service and key rows, API metrics; the project row stays, as removed) and, with `--owner-account`, also deletes the owner's account, as the owner's own account deletion did. It cannot be undone, and it writes `tenant.purged` (and `account.deleted`) to the `audit_log` with no actor. An `account.deleted` row with no project (a user who had none) has no slug in the list and is **not covered**: delete that account by hand. If the VPS was lost, the list cannot be recovered and this step cannot be done.
+   It does what "Erase project data" does in the portal (sites in Umami, site, service and key rows, API metrics, web aggregates; the project row stays, as removed) and, with `--owner-account`, also deletes the owner's account, as the owner's own account deletion did. It cannot be undone, and it writes `tenant.purged` (and `account.deleted`) to the `audit_log` with no actor. An `account.deleted` row with no project (a user who had none) has no slug in the list and is **not covered**: delete that account by hand. If the VPS was lost, the list cannot be recovered and this step cannot be done.
 4. **New base backup** right after (`systemctl start stellytics-backup`), as in the restore steps.
 
 ## When to escalate

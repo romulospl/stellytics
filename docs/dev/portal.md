@@ -35,6 +35,13 @@ Next.js 16 (App Router, `src/proxy.ts` instead of the old `middleware.ts`), Bett
 - Umami is closed: no published port, no Caddy route; session recording and heatmaps are off (the portal never sends `replayConfig`, the gateway does not relay `/api/record`). Details and the test in `docs/umami.md`. Umami runs unpatched; any patch is documented there.
 - In tests, `server-only` is replaced by a stub in `vitest.config.ts` and Umami is fake (`test/fake-umami.ts`, answers `/stats`, `/pageviews`, `/metrics` and `/event-data/values`, with `down` to simulate failure).
 
+## Web aggregates (#198)
+
+- `liveFrom(period)` (`src/lib/data/web-metrics.ts`) gives the first day to read from Umami; the days before it come from the `web_metric_*` tables and `stats.ts`/`overview.ts` add the two. The 24-hour period, or one with nothing compacted, comes only from Umami.
+- `readTenantWebAggregates` filters by `ctx.tenantId`; `readOperatorWebAggregates` (`data/operator/web-metrics.ts`) requires an `OperatorContext`. `queryWebAggregates` is internal to `data/`.
+- `previous` starts in the middle of a day, as in Umami. Daily rows cannot be split by the minute, so that first day counts in proportion to its page views from that hour on.
+- Tests in `test/web-aggregates.test.ts`. A row in `web_metric_compaction` changes what every web test reads: delete it in the cleanup.
+
 ## Dashboards
 
 - **Installation tag:** `/sites/[siteId]` shows the tag to copy (`install-script.tsx`), built by `src/lib/tracker-snippet.ts` from `INGEST_URL` (`https://INGEST_HOST` in `prod.yaml`) and the newest version in `packages/tracker/published/sri.json`, which the Dockerfile copies into the build. It is open while the period has no page views. After **Add website**, the form opens that page.
@@ -61,4 +68,4 @@ Next.js 16 (App Router, `src/proxy.ts` instead of the old `middleware.ts`), Bett
 
 ## Data erasure (#154)
 
-`audit_log` only accepts replacing `actor_user_id` with the `[erased]` marker (migration `0009_erasure.sql`), never DELETE. Account deletion removes the owner's project (Umami sites, metrics, rows) and anonymizes history. Umami web event retention (183 days) is done by `services/rollup` with `UMAMI_DATABASE_URL`.
+`audit_log` only accepts replacing `actor_user_id` with the `[erased]` marker (migration `0009_erasure.sql`), never DELETE. Account deletion removes the owner's project (Umami sites, metrics, rows) and anonymizes history. The web aggregates go with the site rows, by foreign key cascade. Raw web event retention (7 days) is done by `services/rollup` with `UMAMI_DATABASE_URL`.

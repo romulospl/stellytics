@@ -52,7 +52,7 @@ The goal is GDPR compliance **without a consent banner**.
 | Browser | No cookies, no `localStorage`, no persistent identifier |
 | Umami | Session recording and heatmaps are off |
 | API | Traces, spans and logs are dropped at the collector; only counters and histograms per normalized route are kept |
-| Retention | Web events: about six months (183 days). API metrics: 35 days at full detail, 25 months as aggregates |
+| Retention | Web: raw events for 7 days, daily aggregates for 25 months. API metrics: 35 days at full detail, 25 months as aggregates |
 | Residency | Data stays in the region of the VPS and the backup bucket the operator chooses. The proof of concept runs in Brazil; production moves to an EU region in Tranche 1 |
 
 Retention details, erasure and the known gaps are in [`docs/privacy.md`](docs/privacy.md). Section 8 of that document has the provisional list of jurisdictions where opt-in may be required (EU/EEA, Germany, France, United Kingdom), pending legal advice.

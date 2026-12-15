@@ -59,6 +59,8 @@ sequenceDiagram
   participant V as Visitor's browser
   participant G as Web gateway
   participant U as Umami
+  participant R as Rollup
+  participant D as stellytics database
   participant P as Portal
   participant T as Tenant or SCF operator
 
@@ -68,8 +70,11 @@ sequenceDiagram
   V->>G: POST /e (page view + proof)
   G->>G: checks proof, active site and per-IP limit
   G->>U: rebuilt event, truncated IP
+  R->>U: reads each closed day, deletes events older than 7 days
+  R->>D: daily aggregates, with no visitor ID
   T->>P: opens the dashboard
-  P->>U: reads the statistics of the tenant's site
+  P->>D: reads the closed days of the tenant's site
+  P->>U: reads the current day
   P-->>T: charts
 ```
 
@@ -79,7 +84,8 @@ In plain words:
 2. The script sends only basic data about each page viewed: address, referrer, title, language and screen size. It uses no cookies and stores nothing in the browser.
 3. Before accepting the event, the gateway requires a small computation done by the browser (proof that real JavaScript is running, which stops most robots) and limits how many different "devices" a single address can simulate.
 4. The gateway erases the last part of the IP (the last number in IPv4; in IPv6, everything beyond the /48 prefix) before handing the event to Umami. The full IP is never written.
-5. Umami, which is not reachable from outside, stores the event. The portal queries Umami and shows the numbers only to the owner of the site.
+5. Umami, which is not reachable from outside, stores the event. Once a UTC day ends, the rollup job turns its events into counts in the `stellytics` database, kept for 25 months, and the individual events are deleted after 7 days ([decision 0019](decisions.md#0019-web-aggregates)).
+6. The portal adds the aggregates of the closed days to the current day, read from Umami, and shows the numbers only to the owner of the site.
 
 More details: [`services/ingest-web/README.md`](../services/ingest-web/README.md), [`packages/tracker`](../packages/tracker/), [`umami.md`](umami.md) and [ADR 0001](decisions.md#0001-base-tool).
 
@@ -122,8 +128,8 @@ More details: [`docs/specs/e5-api-pipeline.md`](specs/e5-api-pipeline.md), [`ser
 | Web gateway | Entry point for web events: JS proof, limits, IP truncation | Go | [`services/ingest-web`](../services/ingest-web/) |
 | Umami | Stores and computes the web statistics, with no public interface | Umami 3.4.1, official image with no patch | [`docs/umami.md`](umami.md) |
 | API collector | Receives OTLP, authenticates by the key, normalizes routes, writes metrics | OpenTelemetry Collector built with OCB, components in Go | [`services/collector`](../services/collector/) |
-| Rollup | Rolls up the metrics and applies retention | Go, SQL functions | [`services/rollup`](../services/rollup/) |
-| Database | One PostgreSQL with two databases: `umami` (Umami's) and `stellytics` (tenants, keys, API metrics) | PostgreSQL 17 | [`infra/compose`](../infra/compose/) |
+| Rollup | Rolls up the API metrics, compacts the web events into daily aggregates and applies retention | Go, SQL functions | [`services/rollup`](../services/rollup/) |
+| Database | One PostgreSQL with two databases: `umami` (Umami's) and `stellytics` (tenants, keys, API metrics, web aggregates) | PostgreSQL 17 | [`infra/compose`](../infra/compose/) |
 | Caddy | The only public service, automatic TLS | Docker Compose container | [`infra/caddy/Caddyfile`](../infra/caddy/Caddyfile) |
 | Infrastructure | Prepares the VPS and publishes the system | `init.sh`, `deploy.sh`, Docker Compose | [`infra/`](../infra/README.md) |
 | Monitoring | Sends an email if the portal or ingestion goes down | Prometheus, blackbox, Alertmanager | [`infra/monitoring`](../infra/monitoring/) |

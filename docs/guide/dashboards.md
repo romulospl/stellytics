@@ -10,7 +10,7 @@ What each number on the dashboards means. Open the public demo at `/demo` to see
 
 ## Site dashboard
 
-- **Page views, unique visitors, average visit duration and bounce rate**, each compared with the previous period.
+- **Page views, unique visitors, average visit duration and bounce rate**, each compared with the previous period of the same length. Part of the first day of that period is an estimate.
 - A chart of page views over time.
 - **Referrers, countries, devices and browsers.**
 - **Custom events:** the 10 most frequent [custom events](custom-events.md).
@@ -29,4 +29,4 @@ Unique visitors are an estimate made without cookies, not a count of people.
 
 - **Latency is approximate.** It is stored in buckets from 5 ms to 10 s. Use it for trends, not for exact milliseconds.
 - **Delay:** new API data shows up within 1 to 2 minutes.
-- **Retention:** web events for 183 days; API metrics per minute for 35 days, per hour and day for 25 months.
+- **Retention:** web statistics for 25 months (the individual events behind them for 7 days); API metrics per minute for 35 days, per hour and day for 25 months.

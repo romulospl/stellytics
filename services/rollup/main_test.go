@@ -51,7 +51,7 @@ func TestLoadConfigUmami(t *testing.T) {
 	if c, err = loadConfig(get); err != nil || c.UmamiRetentionDays != 0 {
 		t.Fatalf("0 turns the pruning off: %+v, %v", c, err)
 	}
-	for _, v := range []string{"-1", "abc"} {
+	for _, v := range []string{"-1", "abc", "1"} {
 		env["UMAMI_RETENTION_DAYS"] = v
 		if _, err := loadConfig(get); err == nil {
 			t.Errorf("UMAMI_RETENTION_DAYS=%s should fail", v)
@@ -124,20 +124,21 @@ func TestMaintain(t *testing.T) {
 	}
 }
 
-// The Umami pruning (#154): it deletes the old event and session, and keeps
-// the old session that still backs a recent event.
-func TestPruneUmami(t *testing.T) {
+// umamiTestDB creates a database of its own with what the job touches in the
+// Umami 3.4.1 schema (which has no foreign keys). It is separate from the
+// portal's, whose migrations create tables with the same names.
+func umamiTestDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	adminURL := os.Getenv("DATABASE_URL")
 	if adminURL == "" {
 		t.Skip("DATABASE_URL not set")
 	}
 	ctx := context.Background()
-	// Its own database, without the portal's migrations: the Umami schema has
-	// tables with the same names (session, website_event) that the migrations create.
 	admin, err := pgx.Connect(ctx, adminURL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer admin.Close(ctx)
 	var canCreate bool
 	if err := admin.QueryRow(ctx, `SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&canCreate); err != nil {
 		t.Fatal(err)
@@ -145,7 +146,7 @@ func TestPruneUmami(t *testing.T) {
 	if !canCreate {
 		t.Skip("the DATABASE_URL user cannot create a database for the Umami schema")
 	}
-	name := "rollup_prune_test_" + pgtest.NewUUID(t)
+	name := "rollup_umami_test_" + pgtest.NewUUID(t)
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,6 @@ func TestPruneUmami(t *testing.T) {
 			t.Errorf("dropping %s: %v", name, err)
 		}
 	})
-	admin.Close(ctx)
 
 	u, err := url.Parse(adminURL)
 	if err != nil {
@@ -172,24 +172,36 @@ func TestPruneUmami(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	// Only what the pruning touches in the Umami 3.4.1 schema (keys on
-	// website_id/event_id omitted; the real schema has no foreign keys).
-	_, err = pool.Exec(ctx, `CREATE TABLE session (session_id uuid primary key, created_at timestamptz not null,
-			device varchar(20), screen varchar(11), language varchar(35),
-			country char(2), region varchar(20), city varchar(50), distinct_id varchar(50));
-		CREATE TABLE website_event (event_id uuid primary key, session_id uuid not null,
-			created_at timestamptz not null default CURRENT_TIMESTAMP)`)
+	t.Cleanup(pool.Close)
+	_, err = pool.Exec(ctx, `
+		CREATE TABLE session (session_id uuid primary key, website_id uuid, browser varchar(20), device varchar(20),
+			screen varchar(11), language varchar(35), country char(2), region varchar(20), city varchar(50),
+			distinct_id varchar(50), created_at timestamptz not null);
+		CREATE TABLE website_event (event_id uuid primary key default gen_random_uuid(), website_id uuid, session_id uuid not null,
+			visit_id uuid, event_type int not null default 1, event_name varchar(50), referrer_domain varchar(500),
+			hostname varchar(100), created_at timestamptz not null default CURRENT_TIMESTAMP);
+		CREATE TABLE event_data (event_data_id uuid primary key default gen_random_uuid(), website_id uuid,
+			website_event_id uuid not null, data_key varchar(500) not null, string_value varchar(500),
+			data_type int not null default 1, created_at timestamptz not null);
+		CREATE TABLE revenue (revenue_id uuid primary key default gen_random_uuid(), created_at timestamptz not null)`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return pool
+}
+
+// The Umami pruning (#154): it deletes the old event and session, and keeps
+// the old session that still backs a recent event.
+func TestPruneUmami(t *testing.T) {
+	ctx := context.Background()
+	pool := umamiTestDB(t)
 
 	now := time.Now().UTC()
 	old := now.AddDate(0, 0, -400)
 	recent := now.Add(-24 * time.Hour)
 	oldAlone, oldWithRecent, recentSession := pgtest.NewUUID(t), pgtest.NewUUID(t), pgtest.NewUUID(t)
 	oldEvent, recentEvent := pgtest.NewUUID(t), pgtest.NewUUID(t)
-	_, err = pool.Exec(ctx, `INSERT INTO session (session_id, created_at) VALUES
+	_, err := pool.Exec(ctx, `INSERT INTO session (session_id, created_at) VALUES
 		($1, $4), ($2, $4), ($3, $5)`,
 		oldAlone, oldWithRecent, recentSession, old, recent)
 	if err != nil {
@@ -202,9 +214,15 @@ func TestPruneUmami(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := pool.Exec(ctx, `INSERT INTO event_data (website_event_id, data_key, created_at) VALUES ($1, 'k', $3), ($2, 'k', $4)`,
+		oldEvent, recentEvent, old, recent); err != nil {
+		t.Fatal(err)
+	}
+
 	// Expected: the old event and the old session without events go; the old
 	// session that backs a recent event and the recent session stay.
-	events, sessions, err := pruneUmami(ctx, pool, defaultUmamiRetentionDays)
+	cutoff := utcDay(now).AddDate(0, 0, -defaultUmamiRetentionDays)
+	events, sessions, err := pruneUmami(ctx, pool, cutoff)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +242,15 @@ func TestPruneUmami(t *testing.T) {
 	if n != 1 {
 		t.Error("old session with a recent event should stay")
 	}
+	// The properties of an event go with it.
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM event_data").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("event_data rows = %d, want only the recent event's", n)
+	}
 	// Idempotent: a second run deletes nothing.
-	if events, sessions, err = pruneUmami(ctx, pool, defaultUmamiRetentionDays); err != nil || events != 0 || sessions != 0 {
+	if events, sessions, err = pruneUmami(ctx, pool, cutoff); err != nil || events != 0 || sessions != 0 {
 		t.Fatalf("second run: %d events, %d sessions, %v; expected nothing", events, sessions, err)
 	}
 

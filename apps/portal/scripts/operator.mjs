@@ -30,7 +30,8 @@
 // - demote: turns the operator back into a regular user.
 // - erase-project: erases what a project collected, the same as "Erase project
 //   data" in the portal (src/lib/data/erasure.ts, #154): its sites in Umami,
-//   the site, service and key rows and the API metrics; the project row stays,
+//   the site, service and key rows, the API metrics and the web aggregates
+//   (these by the cascade from the site rows); the project row stays,
 //   marked as removed. With --owner-account it also deletes the account of the
 //   project's owner, as the owner's own "delete my account" does. Without
 //   --yes it only shows what would be erased. It exists to erase again after a
@@ -237,7 +238,7 @@ try {
     }
     console.log(`Project ${project.name} (${project.slug}), status ${project.status}:`);
     console.log(`  ${sites.length} site(s) with everything they collected in Umami`);
-    console.log(`  ${counts.services} API service(s), ${counts.keys} ingest key(s) and all API metrics`);
+    console.log(`  ${counts.services} API service(s), ${counts.keys} ingest key(s), all API metrics and all web statistics`);
     if (owner) console.log("  the owner's account (sessions, password and membership)");
     if (!values.yes) {
       console.log("Nothing was erased. This cannot be undone; run it again with --yes to erase.");

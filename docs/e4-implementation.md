@@ -8,6 +8,7 @@ Record of the implementation of epic [E4 (#4)](https://github.com/romulospl/stel
 |---|---|---|---|
 | [#28 (4.1)](https://github.com/romulospl/stellytics/issues/28) | Tenant web dashboard with the 7 minimum metrics | [#89](https://github.com/romulospl/stellytics/pull/89) | `9755566` |
 | [#29 (4.2)](https://github.com/romulospl/stellytics/issues/29) | SCF global web dashboard, with comparison between projects | — | In review |
+| [#198 (4.3)](https://github.com/romulospl/stellytics/issues/198) | Long-term web aggregates and short raw retention | — | In review |
 
 ## 2. #28: tenant web dashboard
 
@@ -92,7 +93,16 @@ The isolation suite gained two cases: the tenant member gets 404 on the global d
 
 **Checked in the browser** with two projects with data in the local Umami 3.4.1: comparison, filter, sorting, dark mode and a project whose site disappeared from Umami, which appears as unavailable.
 
-## 4. Limits and pending items
+## 4. #198: long-term aggregates and short raw retention
+
+**Why:** every web statistic came from Umami's raw events, deleted after 183 days. Now each closed UTC day becomes counts in the `stellytics` database, kept for 25 months, and the raw events stay for 7 days ([decision 0019](decisions.md#0019-web-aggregates)).
+
+- **Job:** `services/rollup/web.go` compacts, backfills and prunes ([`umami.md`](umami.md#web-aggregates-and-event-retention-154-198)).
+- **Portal:** `src/lib/data/web-metrics.ts` reads the closed days; `stats.ts` and `overview.ts` add the open day from Umami. The tenant dashboard, the operator view, the read API and the public card all go through them.
+- **What changed in the numbers:** the previous period's first, partial day is an estimate; days from before decision 0018 may show more visitors in long periods. The rest matches Umami, checked on the real 3.4.1 by `TestE2EWebParity`.
+- **Tests:** `services/rollup/web_test.go`, `web_e2e_test.go`, `apps/portal/test/web-aggregates.test.ts` and the erasure cases of `isolation.test.ts`.
+
+## 5. Limits and pending items
 
 - **No cache:** each opening of the tenant dashboard makes 6 calls to Umami, and that of the global dashboard, one per site. For the pilots this is enough.
 - **Custom period and the user's time zone** were left out; everything is UTC.

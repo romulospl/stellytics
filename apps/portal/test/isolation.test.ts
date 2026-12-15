@@ -39,7 +39,7 @@ import { account, apiService, auditLog, ingestKey, operatorApiKey, site, tenant,
 import { listActiveTenantSites } from "@/lib/data/operator/sites";
 import { getSiteStats } from "@/lib/umami/stats";
 import { getServiceDashboard } from "@/lib/data/api-metrics";
-import { resolvePeriod } from "@/lib/period";
+import { type PeriodKey, PERIODS, resolvePeriod } from "@/lib/period";
 import Home from "@/app/page";
 import DemoPage from "@/app/(demo)/demo/page";
 import DemoOperatorPage from "@/app/(demo)/operator/page";
@@ -423,9 +423,9 @@ describe("public demo", () => {
     expect(umami.requests).toEqual([]);
 
     // The sample is self-consistent and names no real tenant.
-    const { sampleApiOverview, sampleServiceDashboard, sampleSiteDashboard, sampleWebOverview } = await import("@/lib/demo-sample");
-    for (const key of ["24h", "7d", "30d", "90d", "12m"] as const) {
-      const period = resolvePeriod(key);
+    const { SAMPLE_SINCE, sampleApiOverview, sampleServiceDashboard, sampleSiteDashboard, sampleWebOverview } = await import("@/lib/demo-sample");
+    for (const key of Object.keys(PERIODS) as PeriodKey[]) {
+      const period = resolvePeriod(key, new Date(), SAMPLE_SINCE);
       const web = sampleSiteDashboard(period);
       expect(web.series).toHaveLength(period.buckets.length);
       expect(web.totals.pageviews).toBe(web.series.reduce((n, p) => n + p.pageviews, 0));

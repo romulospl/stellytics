@@ -9,6 +9,7 @@ import { db, sql } from "@/lib/db";
 import { runMigrations } from "@/lib/db/migrate";
 import { apiService, tenant, tenantMember, user } from "@/lib/db/schema";
 import { formatLatency, formatShare, statusLabel } from "@/lib/format";
+import { tenantPeriod } from "@/lib/data/history";
 import { resolvePeriod } from "@/lib/period";
 
 const DOMAIN = "@api-dashboard-test.stellytics.invalid";
@@ -161,6 +162,20 @@ describe("formatting", () => {
 });
 
 describe("metrics read", () => {
+  it("all time reads the daily metrics from the service's first day on", async () => {
+    const a = await createMember();
+    await insert("api_metric_1d", a, { at: "2023-05-10T00:00:00Z", count: 40 });
+    await insert("api_metric_1d", a, { at: "2026-11-10T00:00:00Z", count: 2 });
+    // The job always writes the hours along with the days; the last one tells how far it got.
+    await insert("api_metric_1h", a, { at: "2026-11-14T08:00:00Z", count: 1 });
+    const period = await tenantPeriod(a.ctx, "all", NOW);
+    expect(period.startAt.toISOString()).toBe("2023-05-01T00:00:00.000Z");
+    const data = (await getServiceDashboard(a.ctx, a.serviceId, period))!;
+    expect(data.totals.requests).toBe(43);
+    expect(data.series[0]!.requests).toBe(40);
+    expect((await getServiceDashboard(a.ctx, a.serviceId, resolvePeriod("12m", NOW)))!.totals.requests).toBe(3);
+  });
+
   it("joins 1d, 1h and 1m without counting anything twice, only for the tenant's service", async () => {
     const a = await createMember();
     const b = await createMember();

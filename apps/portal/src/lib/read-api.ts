@@ -1,8 +1,9 @@
 import "server-only";
 import { authenticateReadKey, type OperatorKeyContext } from "./access";
+import { operatorPeriod } from "./data/operator/history";
 import { listProjectPage, type ProjectPage, type ProjectPageQuery } from "./data/operator/projects";
 import { env } from "./env";
-import { parsePeriodKey, PERIODS, type Period, resolvePeriod } from "./period";
+import { parsePeriodKey, PERIODS, type Period, type PeriodKey } from "./period";
 import { truncatedClientIp } from "./client-ip";
 import { takeToken } from "./rate-limit";
 import { readKeyFromHeader } from "./read-key";
@@ -21,12 +22,12 @@ export function error(status: number, code: string, message: string, headers: Re
   return json({ error: { code, message } }, { status, headers });
 }
 
-// `?period=` accepts the dashboard's keys (24h, 7d, 30d, 90d, 12m); without the
+// `?period=` accepts the dashboard's keys (PERIODS); without the
 // parameter the dashboard default applies. An unknown value is an error, not the default.
-function periodOf(url: URL): Period | null {
+function periodKeyOf(url: URL): PeriodKey | null {
   const raw = url.searchParams.get("period");
-  if (raw === null) return resolvePeriod(parsePeriodKey(undefined));
-  return Object.hasOwn(PERIODS, raw) ? resolvePeriod(parsePeriodKey(raw)) : null;
+  if (raw === null) return parsePeriodKey(undefined);
+  return Object.hasOwn(PERIODS, raw) ? parsePeriodKey(raw) : null;
 }
 
 // Pagination of the three endpoints (#199).
@@ -103,8 +104,8 @@ export async function handleRead(
     });
   }
   const url = new URL(request.url);
-  const period = periodOf(url);
-  if (!period) {
+  const periodKey = periodKeyOf(url);
+  if (!periodKey) {
     return error(400, "invalid_period", `period must be one of: ${Object.keys(PERIODS).join(", ")}.`);
   }
   const query = pageQueryOf(url, projectFilter);
@@ -112,7 +113,7 @@ export async function handleRead(
   try {
     const page = await listProjectPage(ctx, query);
     if (!page) return INVALID_PROJECT();
-    const body = await handler(ctx, period, page.projects);
+    const body = await handler(ctx, await operatorPeriod(ctx, periodKey), page.projects);
     return json({ ...body, nextCursor: page.last === null ? null : encodeCursor(page.last) });
   } catch (e) {
     // Only the error name: the log carries no key, URL or Umami detail.

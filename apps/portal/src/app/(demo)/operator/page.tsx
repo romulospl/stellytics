@@ -22,9 +22,10 @@ import {
   formatShare,
   relativeDelta,
 } from "@/lib/format";
+import { demoPeriod } from "@/lib/demo-period";
 import { sampleApiOverview, sampleSiteDashboard, sampleWebOverview } from "@/lib/demo-sample";
 import { env } from "@/lib/env";
-import { parsePeriodKey, type Period, resolvePeriod } from "@/lib/period";
+import { type Period, versusLabel } from "@/lib/period";
 import { getDemoWebOverview } from "@/lib/umami/overview";
 import { getSiteDashboard, UmamiError } from "@/lib/umami/stats";
 
@@ -63,7 +64,7 @@ async function tenantOverview(period: Period) {
 }
 
 export default async function DemoOperatorPage({ searchParams }: { searchParams: Promise<{ period?: string | string[] }> }) {
-  const period = resolvePeriod(parsePeriodKey((await searchParams).period));
+  const period = await demoPeriod((await searchParams).period);
   // No demo tenant configured: sample data, nothing read (src/lib/demo-sample.ts).
   const sample = !env.demoTenantSlug;
   const { web, api, visitors } = sample
@@ -77,7 +78,7 @@ export default async function DemoOperatorPage({ searchParams }: { searchParams:
   const totalPageviews = web.projects.reduce((sum, p) => sum + (p.totals?.pageviews ?? 0), 0);
   const totalRequests = api.reduce((sum, p) => sum + p.totals.requests, 0);
   const full = new Intl.NumberFormat("en");
-  const vsLabel = `vs previous ${period.label.replace(/^Last /, "")}`;
+  const vsLabel = versusLabel(period);
   const th = "py-3 pl-4 text-right text-xs font-medium";
   const td = "py-4 pl-4 text-right align-top tabular-nums";
 
@@ -148,7 +149,7 @@ export default async function DemoOperatorPage({ searchParams }: { searchParams:
         </table>
       </div>
       <p className="mt-2 text-xs text-muted">
-        Changes are {vsLabel}. Projects with several websites add them up. Visitors are counted per day (UTC): someone
+        {vsLabel && `Changes are ${vsLabel}. `}Projects with several websites add them up. Visitors are counted per day (UTC): someone
         who returns on another day counts again.
       </p>
 

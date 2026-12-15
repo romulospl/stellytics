@@ -21,7 +21,7 @@ import { cardClass } from "@/components/ui/card";
 import { ChartFrame } from "@/components/charts/chart-frame";
 import { DonutChart } from "@/components/charts/donut-chart";
 import { Sparkline } from "@/components/charts/sparkline";
-import type { Period } from "@/lib/period";
+import { type Period, versusLabel } from "@/lib/period";
 import type { CountedItem, RankedItem, SiteDashboard } from "@/lib/umami/stats";
 import { PageviewsChart } from "./pageviews-chart";
 
@@ -32,7 +32,7 @@ const card = cardClass;
 // demo (/demo); it only renders data its caller already read.
 export function SiteDashboardView({ period, data }: { period: Period; data: SiteDashboard }) {
   const { totals, previous, series, breakdowns, events, wallets } = data;
-  const vsLabel = `vs previous ${period.label.replace(/^Last /, "")}`;
+  const vsLabel = versusLabel(period);
   const points = series.map((p) => ({
     label: bucketLabel(period.unit, p.at),
     longLabel: bucketLabel(period.unit, p.at, true),
@@ -145,7 +145,7 @@ function StatTile({
   label: string;
   value: string;
   delta: Delta;
-  vs: string;
+  vs: string | null;
   upIsGood?: boolean;
   trend?: number[];
 }) {
@@ -156,7 +156,7 @@ function StatTile({
           <DeltaBadge delta={delta} upIsGood={upIsGood} /> <span className="text-muted">{vs}</span>
         </>
       ) : (
-        <span className="text-muted">No data for the previous period</span>
+        vs && <span className="text-muted">No data for the previous period</span>
       )}
     </MetricCard>
   );

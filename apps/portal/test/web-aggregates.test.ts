@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { inArray, like } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DemoContext, OperatorContext, TenantContext } from "@/lib/access";
+import { tenantPeriod } from "@/lib/data/history";
+import { operatorPeriod } from "@/lib/data/operator/history";
 import { readTenantWebAggregates } from "@/lib/data/web-metrics";
 import { db, sql } from "@/lib/db";
 import { runMigrations } from "@/lib/db/migrate";
@@ -130,6 +132,45 @@ describe("tenant dashboard", () => {
     expect(data!.totals.pageviews).toBe(54);
     expect(data!.series.map((s) => s.pageviews)).toEqual([0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12]);
     expect(umami.queries.find((q) => q.includes("/pageviews"))).toContain("unit=day");
+  });
+
+  it("24 months and all time reach what 12 months does not (RFP 3.3)", async () => {
+    const p = await createProject();
+    await day(p, "2023-03-10", 1000);
+    await dimension(p, "2023-03-10", "country", "BR", 900);
+    await day(p, "2025-02-10", 100);
+    await day(p, "2026-11-02", 5);
+    const pageviews = async (key: "12m" | "24m" | "all") => {
+      const data = await getSiteDashboard(p.ctx, p.siteId, await tenantPeriod(p.ctx, key, NOW));
+      return [data!.totals.pageviews, data!.series.reduce((n, s) => n + s.pageviews, 0)];
+    };
+    expect(await pageviews("12m")).toEqual([12, 12]);
+    expect(await pageviews("24m")).toEqual([112, 112]);
+    expect(await pageviews("all")).toEqual([1112, 1112]);
+
+    const period = await tenantPeriod(p.ctx, "all", NOW);
+    expect(period.startAt.toISOString()).toBe("2023-03-01T00:00:00.000Z");
+    const data = await getSiteDashboard(p.ctx, p.siteId, period);
+    expect(data!.series[0]!.pageviews).toBe(1000);
+    expect(data!.breakdowns.country[0]).toEqual({ name: "BR", visitors: 900 });
+    expect(data!.previous.pageviews).toBe(0);
+  });
+
+  it("all time starts at the tenant's own first day; the operator's covers every active project", async () => {
+    const a = await createProject();
+    const b = await createProject();
+    const removed = await createProject();
+    await day(a, "2025-06-10", 1);
+    await day(b, "2019-04-10", 1);
+    await day(removed, "2018-01-10", 1);
+    await db.update(tenant).set({ status: "removed" }).where(inArray(tenant.id, [removed.tenantId]));
+    await db.update(tenant).set({ status: "active" }).where(inArray(tenant.id, [a.tenantId, b.tenantId]));
+
+    expect((await tenantPeriod(a.ctx, "all", NOW)).startAt.toISOString()).toBe("2025-06-01T00:00:00.000Z");
+    expect((await operatorPeriod(operator, "all", NOW)).startAt.toISOString()).toBe("2019-04-01T00:00:00.000Z");
+    // Nothing aggregated yet: the current month, which has the open day.
+    const empty = await createProject();
+    expect((await tenantPeriod(empty.ctx, "all", NOW)).startAt.toISOString()).toBe("2026-11-01T00:00:00.000Z");
   });
 
   it("the previous period starts in the middle of a day, which counts in proportion", async () => {

@@ -17,6 +17,9 @@ export const SAMPLE_PROJECT = { id: "sample", name: "Stellytics", slug: "stellyt
 export const SAMPLE_SITE = { id: "sample-site", name: "Stellytics", domain: "stellytics.xyz" } as const;
 export const SAMPLE_SERVICE = { id: "sample-service", name: "Stellytics API" } as const;
 
+// Where "All time" starts with sample data.
+export const SAMPLE_SINCE = new Date("2024-07-01T00:00:00Z");
+
 // Deterministic value in [0, 1) from an integer.
 function noise(seed: number): number {
   let x = (seed ^ 0x9e3779b9) >>> 0;
@@ -65,7 +68,7 @@ export function sampleSiteDashboard(period: Period): SiteDashboard {
 
   return {
     totals: webTotals(pageviews, visitors),
-    previous: webTotals(Math.round(pageviews * 0.87), Math.round(visitors * 0.9)),
+    previous: period.key === "all" ? webTotals(0, 0) : webTotals(Math.round(pageviews * 0.87), Math.round(visitors * 0.9)),
     series,
     breakdowns: {
       referrer: ranked([["", 0.34], ["github.com", 0.24], ["communityfund.stellar.org", 0.17], ["google.com", 0.12], ["stellar.org", 0.08], ["x.com", 0.05]]),

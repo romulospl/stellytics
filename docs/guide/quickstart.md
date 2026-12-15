@@ -16,8 +16,8 @@ This version of the portal has no sign-up. Ask whoever operates the instance for
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.6.0/n.js"
-  integrity="sha384-cAxHFzNxpJfof+rLRpDVRPPpZZk3btq/2AV2cCsbaDEZGntOrfxIIZX4L9+LW8qp"
+  src="https://<gateway>/s/v1.7.0/n.js"
+  integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>

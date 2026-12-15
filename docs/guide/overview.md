@@ -21,7 +21,7 @@ You can use only one of them, or both.
 
 ## Privacy by default
 
-- No cookies and no browser storage on your visitors.
+- No cookies and no identifier in your visitors' browsers, and a way for them to [refuse](script-tag.md#let-visitors-refuse).
 - The IP is truncated before anything is stored.
 - Traces, spans and logs from your API are dropped; only counts and latency per route are kept.
 

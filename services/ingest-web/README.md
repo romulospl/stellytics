@@ -64,7 +64,7 @@ A `curl` that only repeats the `POST /e` has no valid token, and the event is dr
 
 ## Fingerprint limit per IP (#26)
 
-The fingerprint is a hash of `User-Agent`, `Accept-Language`, and the event's language and screen. It stays only in memory and does not identify a person, because many people have the same combination.
+The fingerprint is a hash of `User-Agent`, `Accept-Language`, and the event's language and screen. It stays only in memory and does not identify a person, because many people have the same combination. Since script v1.7.0 the event carries no language, and `Accept-Language` alone tells it.
 
 - Per truncated IP and site, the gateway accepts up to `FINGERPRINT_LIMIT` distinct fingerprints seen within `FINGERPRINT_WINDOW`. The count is separate per site so that a bot in the same /24 (or behind the same CGNAT), filling the quota of its own site, does not take the slots of other tenants' sites.
 - The window is sliding: each event renews its fingerprint, and those that stay idle for longer than the window free the slot.

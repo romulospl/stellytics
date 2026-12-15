@@ -81,10 +81,10 @@ sequenceDiagram
 In plain words:
 
 1. The project pastes one line into its site, which loads the tracking script (pinned version, with a hash to check that it has not been altered).
-2. The script sends only basic data about each page viewed: address, referrer, title, language and screen size. It uses no cookies and stores nothing in the browser. The title is dropped by the gateway, and the language and screen size are blanked within minutes.
+2. The script sends only basic data about each page viewed: address, the site the visitor came from, title and screen size. It uses no cookies and keeps no identifier in the browser. The visitor can refuse, and then nothing is sent. The title is dropped by the gateway, and the screen size is blanked within minutes.
 3. Before accepting the event, the gateway requires a small computation done by the browser (proof that real JavaScript is running, which stops most robots) and limits how many different "devices" a single address can simulate.
 4. The gateway erases the last part of the IP (the last number in IPv4; in IPv6, everything beyond the /48 prefix) before handing the event to Umami. The full IP is never written. It also adds a visitor token keyed with a random key that lives only in its memory and changes every UTC day, so a visitor's session ID cannot be recomputed after the day ends ([decision 0018](decisions.md#0018-daily-random-key-for-the-umami-session-id)).
-5. Umami, which is not reachable from outside, stores the event. Once a UTC day ends, the rollup job turns its events into counts in the `stellytics` database, kept for 25 months, and the individual events are deleted after 7 days ([decision 0019](decisions.md#0019-web-aggregates)).
+5. Umami, which is not reachable from outside, stores the event. Once a UTC day ends, the rollup job turns its events into counts in the `stellytics` database, kept until the project is erased, and the individual events are deleted after 7 days ([decision 0019](decisions.md#0019-web-aggregates)).
 6. The portal adds the aggregates of the closed days to the current day, read from Umami, and shows the numbers. In this version it shows them in the public demo, for the one demo project, and to SCF operators through the read API; no other project has a page.
 
 More details: [`services/ingest-web/README.md`](../services/ingest-web/README.md), [`packages/tracker`](../packages/tracker/), [`umami.md`](umami.md) and [ADR 0001](decisions.md#0001-base-tool).
@@ -115,7 +115,7 @@ In plain words:
 2. The key decides who the data belongs to. Any project identification that comes inside the measurement is ignored.
 3. The collector groups the requests by service, route (with numbers and addresses replaced by placeholders, such as `/accounts/{address}`), method, status and minute, and also stores the distribution of response times, which makes it possible to compute p50 and p95.
 4. Traces, spans and logs are dropped: none of that is written.
-5. A separate job (the rollup) summarizes the minute data into hour and day and erases the old details: 35 days at the minute and 25 months for the hours and days.
+5. A separate job (the rollup) summarizes the minute data into hour and day and erases the old details: the minutes last 35 days; the hours and days stay until the project is erased.
 
 More details: [`docs/specs/e5-api-pipeline.md`](specs/e5-api-pipeline.md), [`services/collector/README.md`](../services/collector/README.md) and [`examples/api-backend`](../examples/api-backend/).
 
@@ -146,7 +146,7 @@ Why two languages: TypeScript for everything that has a screen and for the brows
 ## Privacy by design
 
 - The full IP is never written; the approximate location uses the truncated IP.
-- No cookies and no browser storage.
+- No cookies and no identifier in the browser; only the visitor's choice to be counted or not is stored there, after they make it.
 - Umami session recording and heatmaps stay off.
 - No gateway or Caddy log keeps the IP or `User-Agent`. Caddy has no access log and filters request data out of the error logs; the gateway only records the path of its own routes (`/e`, `/c`), never the page visited.
 

@@ -29,4 +29,4 @@ Unique visitors are counted per UTC day: someone who returns on another day coun
 
 - **Latency is approximate.** It is stored in buckets from 5 ms to 10 s. Use it for trends, not for exact milliseconds.
 - **Delay:** new API data shows up within 1 to 2 minutes.
-- **Retention:** web statistics for 25 months (the individual events behind them for 7 days); API metrics per minute for 35 days, per hour and day for 25 months.
+- **Retention:** web statistics, and API metrics per hour and day, stay until the project is erased. The individual web events behind them stay for 7 days, and API metrics per minute for 35 days.

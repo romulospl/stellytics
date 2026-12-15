@@ -11,9 +11,9 @@ All data stays in the region of the server and backup bucket the operator choose
 | Data | Kept for |
 |---|---|
 | Web events (individual) | 7 days |
-| Web statistics per hour and per day | 25 months |
+| Web statistics per hour and per day | Until the project is erased |
 | API metrics per minute | 35 days |
-| API metrics per hour and per day | 25 months |
+| API metrics per hour and per day | Until the project is erased |
 | Sites, services and keys | Until the project is erased |
 | Backups, when on | Until they leave the backup window (7 full backups by default) |
 

@@ -49,11 +49,11 @@ The goal is GDPR compliance **without a consent banner**. Some countries still n
 | Topic | What stellytics does |
 |---|---|
 | IP address | The last IPv4 octet is discarded (for IPv6 only the /48 is kept) before geolocation. The full IP is never stored, not even in logs |
-| Browser | No cookies, no `localStorage`, no persistent identifier |
+| Browser | No cookies and no identifier. Visitors can refuse, and Global Privacy Control is honoured; only that choice is stored in the browser |
 | Visitors | Counted per UTC day. The session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day |
 | Umami | Session recording and heatmaps are off |
 | API | Traces, spans and logs are dropped at the collector; only counters and histograms per normalized route are kept |
-| Retention | Web: raw events for 7 days, hourly and daily counts for 25 months. API metrics: 35 days at full detail, 25 months as aggregates |
+| Retention | Web: raw events for 7 days. API metrics: 35 days at full detail. Hourly and daily counts of both stay until the project is erased |
 | Residency | Data stays in the region of the VPS and, when backups are on, of the backup bucket the operator chooses. The proof of concept runs in Brazil; production moves to an EU region in Tranche 1 |
 
 Visitor events are pseudonymised at collection: the session ID depends on a random key that exists only in the gateway's memory and is replaced at the end of each UTC day. After that day nobody, including the operator, can link stored events to a person. Raw events are deleted after 7 days; only counts remain.

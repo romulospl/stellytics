@@ -13,8 +13,10 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/romulospl/stellytics/services/ingest-web/internal/clientip"
+	"github.com/romulospl/stellytics/services/ingest-web/internal/erase"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/fingerprint"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/proof"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/relay"
@@ -23,6 +25,16 @@ import (
 
 // maxBody is the maximum size of an event body.
 const maxBody = 16 << 10
+
+// maxEraseBody is the maximum size of an erasure request: a site ID and a proof.
+const maxEraseBody = 1 << 10
+
+// Erasure requests per truncated IP: eraseBurst at once, then one every
+// eraseEvery (decision 0021).
+const (
+	eraseBurst = 5
+	eraseEvery = time.Minute
+)
 
 // fingerprints is the part of fingerprint.Counter that the handler uses.
 type fingerprints interface {
@@ -36,13 +48,17 @@ type limiter interface {
 }
 
 type gateway struct {
-	sites   site.Store
-	relay   relay.Sender
-	limits  limiter
-	ips     clientip.Resolver
-	proofs  *proof.Issuer
-	fps     fingerprints
-	scripts *os.Root // nil turns /s/ off
+	sites  site.Store
+	relay  relay.Sender
+	limits limiter
+	ips    clientip.Resolver
+	proofs *proof.Issuer
+	fps    fingerprints
+	// Erasure asked by the visitor (decision 0021). A nil erasures turns /x off.
+	erasures    erase.Store
+	eraseLimits limiter
+	token       func(site string, truncatedIP netip.Addr, userAgent string) (token, day string)
+	scripts     *os.Root // nil turns /s/ off
 	// health checks the dependencies on /healthz; nil always answers 200.
 	health func(context.Context) error
 	log    *slog.Logger
@@ -53,6 +69,10 @@ func (g *gateway) routes() http.Handler {
 	mux.HandleFunc("POST /e", g.event)
 	mux.HandleFunc("OPTIONS /e", g.preflight)
 	mux.HandleFunc("GET /c", g.challenge)
+	if g.erasures != nil {
+		mux.HandleFunc("POST /x", g.erase)
+		mux.HandleFunc("OPTIONS /x", g.preflight)
+	}
 	mux.HandleFunc("GET /healthz", g.healthz)
 	if g.scripts != nil {
 		mux.HandleFunc("GET /s/", g.script)
@@ -205,6 +225,80 @@ func (g *gateway) event(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	relayed = true
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// erase takes a visitor's request to erase their visits of the day on one
+// site (decision 0021). The visitor is whoever sends it: the site, the
+// truncated IP and the User-Agent give the same token the events of this
+// browser got today, and nothing else identifies anyone.
+//
+//   - Only a page of the site itself may ask (Origin), so that another site
+//     cannot make a visitor's browser erase their visits here, nor spend the
+//     visitor's limit: the Origin is checked before the limit.
+//   - A request with a valid proof gets the same 204 whether the site was
+//     unknown, the Origin was wrong or a request was queued, and nothing is
+//     erased here: no answer, and no timing, depends on who visited. The other
+//     answers are 429 (the limit, only when the Origin is the site's, which
+//     tells no more than the site's own pages do) and 503 (the database).
+//   - The Sec-GPC header is not looked at: the script does not ask when
+//     Global Privacy Control is on, and nothing here needs it.
+func (g *gateway) erase(w http.ResponseWriter, r *http.Request) {
+	cors(w)
+
+	ip, err := g.ips.FromRequest(r)
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	truncated := clientip.Truncate(ip)
+	if !g.limits.Allow(truncated) {
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mt != "text/plain" && mt != "application/json" {
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+		return
+	}
+	var req struct {
+		Website string      `json:"website"`
+		Proof   relay.Proof `json:"p"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEraseBody)).Decode(&req); err != nil || !relay.IsUUID(req.Website) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	website := strings.ToLower(req.Website)
+	if err := g.proofs.Verify(website, req.Proof.Token, req.Proof.Nonce); err != nil {
+		g.log.Debug("erasure request dropped", "reason", err.Error())
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	domain, err := g.erasures.Domain(r.Context(), website)
+	if err != nil {
+		g.log.Error("ingest_site query failed", "err", err)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if domain == "" || !erase.FromSite(r.Header.Get("Origin"), domain) {
+		g.log.Debug("erasure request dropped", "reason", "unknown site or another origin")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	// Its own, much lower limit: nobody needs to ask often. It comes after the
+	// Origin check, so that only the site's own pages spend it.
+	if !g.eraseLimits.Allow(truncated) {
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
+	// The token is never logged: with the day's key it is the visitor.
+	token, day := g.token(website, truncated, r.UserAgent())
+	if err := g.erasures.Enqueue(r.Context(), website, token, day); err != nil {
+		g.log.Error("erasure request not queued", "err", err)
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -4,7 +4,10 @@ import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
 
 const umami = postgres(process.env.UMAMI_DATABASE_URL ?? "postgresql://umami:umami@127.0.0.1:5432/umami");
-test.afterAll(() => umami.end());
+const stellytics = postgres(
+  process.env.STELLYTICS_DATABASE_URL ?? "postgresql://stellytics:stellytics@127.0.0.1:5432/stellytics",
+);
+test.afterAll(() => Promise.all([umami.end(), stellytics.end()]));
 
 function site(name: "SITE_STATIC" | "SITE_SPA" | "SITE_NEXT" | "SITE_WALLET"): string {
   const id = process.env[name];
@@ -40,15 +43,31 @@ test("Static HTML: one page view per loaded page", async ({ page }) => {
   await expectPageviews(website, ["/", "/docs.html"]);
 });
 
-test("Static HTML: a visitor who refuses sends nothing, on this page or the next", async ({ page }) => {
+test("Static HTML: a visitor who refuses has today's visits erased and sends nothing more", async ({ page }) => {
+  const website = site("SITE_STATIC");
   const requests: string[] = [];
   page.on("request", (r) => {
-    if (/\/(e|c)(\?|$)/.test(r.url())) requests.push(r.url());
+    if (/\/(e|c|x)(\?|$)/.test(r.url())) requests.push(r.url());
   });
   const firstEvent = page.waitForResponse((r) => r.url().endsWith("/e"));
   await page.goto("http://127.0.0.1:4001/");
   await firstEvent;
+  // This browser's session of today, as Umami stored it.
+  const [before] = await umami<{ distinct_id: string }[]>`SELECT distinct_id FROM session WHERE website_id = ${website}`;
+  expect(before?.distinct_id).toBeTruthy();
+  const erasure = page.waitForResponse((r) => r.url().endsWith("/x"));
   await page.getByRole("button", { name: "Do not count my visits" }).click();
+  expect((await erasure).status()).toBe(204);
+  // The request names this browser's session of today (decision 0021), unless
+  // the job has already taken it and erased the session.
+  await expect
+    .poll(async () => {
+      const sessions = await umami<{ distinct_id: string }[]>`SELECT distinct_id FROM session WHERE website_id = ${website}`;
+      const queued = await stellytics<{ token: string }[]>`
+        SELECT token FROM visitor_erasure_request WHERE umami_website_id = ${website}`;
+      return sessions.length === 0 || (queued.length === 1 && queued[0]!.token === before!.distinct_id);
+    })
+    .toBe(true);
   requests.length = 0;
 
   const script = page.waitForResponse((r) => r.url().endsWith("/n.js"));

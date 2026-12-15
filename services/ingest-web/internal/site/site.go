@@ -1,10 +1,11 @@
 // Package site says whether a websiteId may receive events.
 //
 // The source is the view ingest_site(umami_website_id uuid, accepts_ingest
-// boolean) in the stellytics database, created by the portal migrations and
-// read by the stellytics_ingest user, which only has SELECT on it (E2 spec,
-// sections 4 and 6). A site that is archived or belongs to a tenant that is not
-// active comes with accepts_ingest false.
+// boolean, domain text) in the stellytics database, created by the portal
+// migrations and read by the stellytics_ingest user, which only has SELECT on
+// it and no access to any table (E2 spec, sections 4 and 6). A site that is
+// archived or belongs to a tenant that is not active comes with accepts_ingest
+// false.
 package site
 
 import (

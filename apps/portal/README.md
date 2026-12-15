@@ -127,7 +127,7 @@ Use `127.0.0.1`, not `localhost`: if another program listens on the same port ov
 
 - Schema in `src/lib/db/schema.ts`; versioned migrations in `drizzle/`.
 - The tenant model (`tenant`, `tenant_member`, `site`, `api_service`, `ingest_key` and `audit_log`) follows section 3 of the [E2 spec](../../docs/specs/e2-tenants-and-access-control.md). The `audit_log` only accepts inserts (a trigger rejects `UPDATE`, `DELETE` and `TRUNCATE`); the one exception is replacing `actor_user_id` with the `[erased]` marker.
-- The `ingest_site` (web gateway) and `ingest_key_active` (collector) views and the privileges of the `stellytics_ingest` and `stellytics_collector` users are in `drizzle/0002_ingest_views.sql`, written by hand. For SQL that Drizzle does not generate: `pnpm db:generate --custom --name <description>`.
+- The `ingest_site` (web gateway) and `ingest_key_active` (collector) views and the privileges of the `stellytics_ingest` and `stellytics_collector` users are in `drizzle/0002_ingest_views.sql` (and, for a visitor's erasure request, `0014_visitor_erasure.sql`), written by hand. For SQL that Drizzle does not generate: `pnpm db:generate --custom --name <description>`.
 - **The migrations require the `stellytics_ingest` and `stellytics_collector` users**, which only a superuser creates. In Compose, `infra/compose/postgres/init/02-ingest-roles.sh` runs with the volume empty. For a volume that already exists, without erasing the data:
 
   ```bash

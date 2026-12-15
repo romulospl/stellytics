@@ -83,9 +83,17 @@ func (k *Keys) rotate() {
 // truncated IP and User-Agent give the same token until the day ends, and an
 // unrelated one after that.
 func (k *Keys) Token(site string, truncatedIP netip.Addr, userAgent string) string {
+	token, _ := k.TokenOn(site, truncatedIP, userAgent)
+	return token
+}
+
+// TokenOn returns the same token together with the UTC day it belongs to
+// (YYYY-MM-DD), for whoever must find the sessions of that day by it (package
+// erase).
+func (k *Keys) TokenOn(site string, truncatedIP netip.Addr, userAgent string) (token, day string) {
 	k.mu.Lock()
 	k.rotate()
-	day := k.day
+	day = k.day
 	m := hmac.New(sha256.New, k.key)
 	k.mu.Unlock()
 
@@ -97,5 +105,5 @@ func (k *Keys) Token(site string, truncatedIP netip.Addr, userAgent string) stri
 		m.Write(n[:])
 		m.Write([]byte(f))
 	}
-	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:tokenBytes])
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:tokenBytes]), day
 }

@@ -267,9 +267,21 @@ func TestPruneUmami(t *testing.T) {
 		WHERE session_id IN ($1, $2)`, recentSession, todaySession); err != nil {
 		t.Fatal(err)
 	}
-	trimmed, err := trimUmamiSessions(ctx, pool)
+	// While erasure requests are failing, the tokens of past days are kept.
+	trimmed, err := trimUmamiSessions(ctx, pool, true)
 	if err != nil || trimmed != 2 {
-		t.Fatalf("trimUmamiSessions: %d sessions, %v; expected 2", trimmed, err)
+		t.Fatalf("trimUmamiSessions keeping tokens: %d sessions, %v; expected 2", trimmed, err)
+	}
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM session WHERE distinct_id = 'token-of-the-day' AND region IS NULL`).Scan(&kept); err != nil || kept != 2 {
+		t.Fatalf("tokens kept = %d, %v; want both, with the region already blank", kept, err)
+	}
+	if again, err := trimUmamiSessions(ctx, pool, true); err != nil || again != 0 {
+		t.Fatalf("keeping tokens, second run: %d sessions, %v; expected nothing", again, err)
+	}
+	trimmed, err = trimUmamiSessions(ctx, pool, false)
+	if err != nil || trimmed != 1 {
+		t.Fatalf("trimUmamiSessions: %d sessions, %v; expected the one of a past day", trimmed, err)
 	}
 	for id, wantToken := range map[string]bool{recentSession: false, todaySession: true} {
 		var country, device string
@@ -288,7 +300,7 @@ func TestPruneUmami(t *testing.T) {
 			t.Errorf("token kept = %v, want %v (it stays only during its UTC day)", token != nil, wantToken)
 		}
 	}
-	if trimmed, err = trimUmamiSessions(ctx, pool); err != nil || trimmed != 0 {
+	if trimmed, err = trimUmamiSessions(ctx, pool, false); err != nil || trimmed != 0 {
 		t.Fatalf("second trimming: %d sessions, %v; expected nothing", trimmed, err)
 	}
 }

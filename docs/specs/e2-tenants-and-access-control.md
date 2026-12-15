@@ -168,7 +168,7 @@ Both types are *branded*, so that no other code can build a context by hand.
 | User | Who uses it | Permission |
 |---|---|---|
 | `stellytics` | Portal | Owner of the tables |
-| `stellytics_ingest` | Web gateway (#61) | `SELECT` on the `ingest_site` view (site ID in Umami and whether it accepts ingestion) |
+| `stellytics_ingest` | Web gateway (#61) | `SELECT` on the `ingest_site` view (site ID in Umami, whether it accepts ingestion and, since decision 0021, its domain); `EXECUTE` on `visitor_erasure_enqueue(uuid, text, date)` |
 | `stellytics_collector` | Collector (#30) | `SELECT` on the `ingest_key_active` view; `INSERT` on the metric tables; `EXECUTE` on `ingest_key_touch(text)` |
 
 That way, a failure in the gateway or in the collector does not give access to emails, sessions or password hashes.

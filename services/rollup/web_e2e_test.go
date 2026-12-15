@@ -269,3 +269,53 @@ func TestE2EEraseVisitor(t *testing.T) {
 		}
 	}
 }
+
+// The erasure asked from the script, on the real Umami schema: the session is
+// found by the token in session.distinct_id and leaves every table.
+func TestE2EEraseQueuedSessions(t *testing.T) {
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, envOr("UMAMI_DATABASE_URL", "postgres://umami:umami@127.0.0.1:5432/umami"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	website, at := pgtest.NewUUID(t), time.Now().UTC()
+	tables := []string{"event_data", "revenue", "website_event", "session"}
+	t.Cleanup(func() {
+		for _, table := range tables {
+			_, _ = db.Exec(ctx, "DELETE FROM "+table+" WHERE website_id = $1", website)
+		}
+	})
+	for _, token := range []string{"token-asked", "token-other"} {
+		session, event := pgtest.NewUUID(t), pgtest.NewUUID(t)
+		exec("INSERT INTO session (session_id, website_id, distinct_id, created_at) VALUES ($1, $2, $3, $4)", session, website, token, at)
+		exec(`INSERT INTO website_event (event_id, website_id, session_id, visit_id, created_at, url_path, event_type)
+			VALUES ($1, $2, $3, $4, $5, '/', 1)`, event, website, session, pgtest.NewUUID(t), at)
+		exec(`INSERT INTO event_data (event_data_id, website_id, website_event_id, data_key, string_value, data_type, created_at)
+			VALUES ($1, $2, $3, 'plan', 'pro', 1, $4)`, pgtest.NewUUID(t), website, event, at)
+		exec(`INSERT INTO revenue (revenue_id, website_id, session_id, event_id, event_name, currency, revenue, created_at)
+			VALUES ($1, $2, $3, $4, 'paid', 'USD', 1, $5)`, pgtest.NewUUID(t), website, session, event, at)
+	}
+	erased, err := eraseQueuedSessions(ctx, db, []erasureRequest{{website, "token-asked", utcDay(at)}, {website, "token-nobody", utcDay(at)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []erasedSite{{website, 1, 1}}; !slices.Equal(erased, want) {
+		t.Errorf("erased = %+v, want %+v", erased, want)
+	}
+	for _, table := range tables {
+		var n int
+		if err := db.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE website_id = $1", website).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("%s: %d rows left, want the other visitor's", table, n)
+		}
+	}
+}

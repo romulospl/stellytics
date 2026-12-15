@@ -53,9 +53,9 @@ The E2 spec and ADR 0003 came in together, in commit `75658a7`.
   - the database checks the format of the key prefix (8 base32 characters) and the size of the hash (32 bytes);
   - `audit_log` only accepts inserts: a trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`.
 - **Views and ingestion users (D4)**, migration `drizzle/0002_ingest_views.sql`, written by hand:
-  - `ingest_site` (for the web gateway): the site ID in Umami and whether it accepts ingestion now;
+  - `ingest_site` (for the web gateway): the site ID in Umami and whether it accepts ingestion now (and, since `0014_visitor_erasure.sql`, its domain);
   - `ingest_key_active` (for the collector): only keys that are not revoked, of a service that is not archived and an active tenant;
-  - `stellytics_ingest` and `stellytics_collector` read only their own view, no table.
+  - `stellytics_ingest` and `stellytics_collector` read only their own view, no table. Since `0014_visitor_erasure.sql` the gateway's user may also execute `visitor_erasure_enqueue` (decision 0021).
 - **The two database users are created outside the migrations**, because that requires a superuser: `infra/compose/postgres/init/02-ingest-roles.sh`. The migration stops with a clear message if they do not exist. CI runs the same script before the tests.
 - The `stellytics` user can assume these two roles (`SET ROLE`, without inheriting anything), only for the permission tests.
 

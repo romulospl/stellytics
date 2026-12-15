@@ -3,7 +3,8 @@
 // (docs/specs/e2-tenants-and-access-control.md).
 // The views read by the gateway and the collector and the privileges of the
 // stellytics_ingest and stellytics_collector users are in hand-written SQL, in
-// drizzle/0002_ingest_views.sql.
+// drizzle/0002_ingest_views.sql; the queue of visitors' erasure requests and
+// the gateway's only way to write to it are in 0014_visitor_erasure.sql.
 import { sql } from "drizzle-orm";
 import {
   bigint,

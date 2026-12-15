@@ -6,6 +6,9 @@
 // Path of the events endpoint on the gateway. Neutral on purpose (see #23).
 export const EVENT_PATH = "/e";
 
+// Path of the request to erase this browser's visits of the day (decision 0021).
+export const ERASE_PATH = "/x";
+
 // Path of the JS execution proof challenge (#25).
 export const CHALLENGE_PATH = "/c";
 
@@ -195,6 +198,7 @@ export function start(script: HTMLScriptElement | null): () => void {
   if (!script?.src || !UUID.test(website)) return () => {};
   const endpoint = new URL(EVENT_PATH, script.src).href;
   const challenge = new URL(`${CHALLENGE_PATH}?s=${website}`, script.src).href;
+  const eraseEndpoint = new URL(ERASE_PATH, script.src).href;
 
   // Whether this browser may be measured. With data-consent on the tag, only
   // after optIn(); without it, until optOut(). Global Privacy Control always
@@ -202,11 +206,11 @@ export function start(script: HTMLScriptElement | null): () => void {
   // Any value of data-consent asks for consent, so a typo never measures by mistake.
   const consentFirst = script.dataset.consent !== undefined;
   let choice: Choice | null = null;
-  const allowed = () => {
-    if (globalPrivacyControl()) return false;
+  const chosen = () => {
     const current = readChoice() ?? choice;
     return current === "in" || (current === null && !consentFirst);
   };
+  const allowed = () => !globalPrivacyControl() && chosen();
 
   // One challenge per page load, renewed on pages left open for a long time.
   let proof: Promise<Proof | null> | undefined;
@@ -253,6 +257,24 @@ export function start(script: HTMLScriptElement | null): () => void {
     }).catch(() => {});
   };
 
+  // Asks the gateway to erase what this browser sent today. It carries the
+  // site ID and the proof and nothing about the visitor: the gateway finds the
+  // visits by the same truncated IP and User-Agent the events came with.
+  const erase = () => {
+    getProof().then((p) => {
+      // The visitor may have accepted again meanwhile (a consent tool that
+      // calls optOut() and then optIn() on every page): nothing to erase then.
+      if (!p || chosen()) return;
+      return fetch(eraseEndpoint, {
+        method: "POST",
+        body: JSON.stringify({ website, p }),
+        headers: { "Content-Type": "text/plain" },
+        credentials: "omit",
+        keepalive: true,
+      });
+    }).catch(() => {});
+  };
+
   let current = pageUrl(location);
   let referrer = cleanReferrer(document.referrer, location.hostname);
   // Whether the current page was counted, so that optIn() counts it once.
@@ -274,9 +296,14 @@ export function start(script: HTMLScriptElement | null): () => void {
     wallets: () => () => {},
     // The visitor's choice, for the site's privacy page or consent banner. It
     // lasts across pages of the same origin. allowed() tells the current state.
+    // Refusing also asks for the erasure of today's visits, once: a browser
+    // that was not being counted (already refused, consent never given, or
+    // Global Privacy Control on) has nothing to erase and sends nothing.
     optOut() {
+      const counting = allowed();
       choice = "out";
       storeChoice(choice);
+      if (counting) erase();
     },
     optIn() {
       choice = "in";

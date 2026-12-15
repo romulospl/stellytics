@@ -23,7 +23,8 @@ function script(attrs: Record<string, string>): HTMLScriptElement {
 const TOKEN = "dGVzdC10b2tlbi13aXRoLTMyLWJ5dGVzLWluLWxlbmd0aA";
 const BITS = 6;
 
-// Fake gateway: GET /c returns the challenge; POST /e accepts the event.
+// Fake gateway: GET /c returns the challenge; POST /e accepts the event and
+// POST /x the erasure request.
 function gateway(challenge: Response | (() => Response) = () => Response.json({ t: TOKEN, d: BITS })) {
   return vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") return new Response(null, { status: 204 });
@@ -31,8 +32,18 @@ function gateway(challenge: Response | (() => Response) = () => Response.json({ 
   });
 }
 
+function postsTo(fetchMock: ReturnType<typeof gateway>, path: string): [string, RequestInit][] {
+  return fetchMock.mock.calls.filter(([url, init]) => init?.method === "POST" && new URL(url).pathname === path) as [string, RequestInit][];
+}
+
+// Events sent.
 function posts(fetchMock: ReturnType<typeof gateway>): [string, RequestInit][] {
-  return fetchMock.mock.calls.filter(([, init]) => init?.method === "POST") as [string, RequestInit][];
+  return postsTo(fetchMock, "/e");
+}
+
+// Erasure requests sent.
+function erasures(fetchMock: ReturnType<typeof gateway>): [string, RequestInit][] {
+  return postsTo(fetchMock, "/x");
 }
 
 function sent(fetchMock: ReturnType<typeof gateway>): EventPayload[] {
@@ -459,6 +470,65 @@ describe("start", () => {
       stop = start(script({ src: SRC, "data-site": SITE }));
       await settle();
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("optOut asks once for the erasure of today's visits, with nothing about the visitor", async () => {
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      api().optOut();
+      await vi.waitFor(() => expect(erasures(fetchMock)).toHaveLength(1));
+      const [url, init] = erasures(fetchMock)[0]!;
+      expect(url).toBe(new URL("/x", SRC).href);
+      expect(init.credentials).toBe("omit");
+      expect((init.headers as Record<string, string>)["Content-Type"]).toBe("text/plain");
+      const body = JSON.parse(init.body as string) as { website: string; p: { t: string; n: string } };
+      expect(Object.keys(body).sort()).toEqual(["p", "website"]);
+      expect(body.website).toBe(SITE);
+      expect(body.p.t).toBe(TOKEN);
+
+      // Already refused: nothing more to erase, nothing more is sent.
+      fetchMock.mockClear();
+      api().optOut();
+      await settle();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("optOut sends nothing when the browser was never counted", async () => {
+      stop = start(script({ src: SRC, "data-site": SITE, "data-consent": "required" }));
+      api().optOut();
+      await settle();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect({ ...localStorage }).toEqual({ [CHOICE_KEY]: "out" });
+    });
+
+    it("optOut followed by optIn asks for no erasure", async () => {
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      api().optOut();
+      api().optIn();
+      await settle();
+      expect(erasures(fetchMock)).toHaveLength(0);
+      expect(api().allowed()).toBe(true);
+    });
+
+    it("optOut sends nothing with Global Privacy Control on", async () => {
+      Object.defineProperty(navigator, "globalPrivacyControl", { value: true, configurable: true });
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      api().optOut();
+      await settle();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect({ ...localStorage }).toEqual({ [CHOICE_KEY]: "out" });
+    });
+
+    it("optOut still refuses when the gateway does not answer", async () => {
+      fetchMock.mockImplementation(async () => {
+        throw new Error("offline");
+      });
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      expect(() => api().optOut()).not.toThrow();
+      await settle();
+      expect(api().allowed()).toBe(false);
+      expect(erasures(fetchMock)).toHaveLength(0);
     });
 
     it("stores only the choice", async () => {

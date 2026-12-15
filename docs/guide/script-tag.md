@@ -9,8 +9,8 @@ Put this tag in the `<head>` of every page, with your gateway and website ID:
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.7.0/n.js"
-  integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
+  src="https://<gateway>/s/v1.8.0/n.js"
+  integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>
@@ -34,11 +34,13 @@ Put a button or link on your privacy page:
 ```
 
 - From then on nothing is sent from that browser, on any page of the same origin (`https://example.org` and `https://app.example.org` are two).
+- That browser's visits of the day (UTC) are erased within about 15 minutes. The visitor gives no name or email: the request is matched by the same network and browser the visits came from, so it does not reach earlier days or visits from another network. It is a best effort: visits made before a restart of the gateway that day are not reached either, and all individual visits are deleted after 7 days anyway.
+- Call `optOut()` only when the visitor refuses. Since v1.8.0 it erases; do not use it as a default state on every page load.
 - `window.stellytics.optIn()` undoes it, and `window.stellytics.allowed()` says whether visits are being counted.
 - The choice is kept in the browser's `localStorage` as `in` or `out`. It is the only thing the script ever stores, and only after the visitor chooses.
 - Browsers with **Global Privacy Control** on are never counted; your site has nothing to do.
 
-The page with the button must also load the script. France, the United Kingdom and Switzerland ask for this option; see [where opt-in is needed](../privacy.md#8-jurisdictions-where-opt-in-is-needed).
+The page with the button must also load the script, and be on the domain you registered for the website or a subdomain of it: an erasure request from any other site is ignored. France, the United Kingdom and Switzerland ask for this option; see [where opt-in is needed](../privacy.md#8-jurisdictions-where-opt-in-is-needed).
 
 ## Ask for consent first
 
@@ -47,21 +49,21 @@ Some countries, such as Germany, ask for consent before any measurement. Add `da
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.7.0/n.js"
-  integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
+  src="https://<gateway>/s/v1.8.0/n.js"
+  integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
   crossorigin="anonymous"
   data-site="<website-id>"
   data-consent="required"
 ></script>
 ```
 
-The script then sends nothing until your consent banner calls `window.stellytics?.optIn()`. The current page is counted at that moment, and the choice lasts for the next visits. If the visitor withdraws consent, call `optOut()`.
+The script then sends nothing until your consent banner calls `window.stellytics?.optIn()`. The current page is counted at that moment, and the choice lasts for the next visits. If the visitor withdraws consent, call `optOut()`, which also erases their visits of the day.
 
 ## Versions never change
 
 - Each version (`/s/vX.Y.Z/n.js`) is immutable, and the script never updates itself.
 - To upgrade, change the version in the path **and** the `integrity` hash.
-- Use **v1.7.0**. Custom events need v1.4.0 or newer, wallet counts v1.5.0, and the visitor's choice v1.7.0.
+- Use **v1.8.0**. Custom events need v1.4.0 or newer, wallet counts v1.5.0, the visitor's choice v1.7.0, and erasing the day's visits on refusal v1.8.0.
 
 ## What a page view carries
 

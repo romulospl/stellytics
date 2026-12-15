@@ -2,9 +2,10 @@
 //
 // It receives the events on POST /e, checks the websiteId in the ingest_site
 // view, truncates the IP and relays to Umami's /api/send over the internal
-// network. It also serves the script at /s/vX.Y.Z/ and exposes /healthz
-// (Postgres and Umami up). The configuration comes from the environment (see
-// internal/config and the README).
+// network. On POST /x it queues a visitor's request to erase their visits of
+// the day (decision 0021). It also serves the script at /s/vX.Y.Z/ and exposes
+// /healthz (Postgres and Umami up). The configuration comes from the
+// environment (see internal/config and the README).
 package main
 
 import (
@@ -26,6 +27,7 @@ import (
 	"github.com/romulospl/stellytics/services/ingest-web/internal/clientip"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/config"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/dailykey"
+	"github.com/romulospl/stellytics/services/ingest-web/internal/erase"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/fingerprint"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/limit"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/proof"
@@ -100,14 +102,20 @@ func run(log *slog.Logger) error {
 		go logSaturated(ctx, log, limited, time.Minute)
 	}
 
+	eraseLimits := limit.New(1/eraseEvery.Seconds(), eraseBurst, time.Hour)
+	go eraseLimits.Run(ctx, time.Minute)
+
 	g := &gateway{
-		sites:   sites,
-		relay:   sender,
-		limits:  limits,
-		ips:     clientip.Resolver{Trusted: cfg.TrustedProxies},
-		proofs:  proof.New(secret, cfg.ProofTTL, cfg.ProofBits),
-		fps:     fps,
-		scripts: scripts,
+		sites:       sites,
+		relay:       sender,
+		limits:      limits,
+		ips:         clientip.Resolver{Trusted: cfg.TrustedProxies},
+		proofs:      proof.New(secret, cfg.ProofTTL, cfg.ProofBits),
+		fps:         fps,
+		erasures:    erase.PG{Pool: pool},
+		eraseLimits: eraseLimits,
+		token:       keys.TokenOn,
+		scripts:     scripts,
 		health: newCachedHealth(5*time.Second, func(ctx context.Context) error {
 			if err := pool.Ping(ctx); err != nil {
 				return fmt.Errorf("postgres: %w", err)

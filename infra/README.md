@@ -16,6 +16,6 @@ Infrastructure rebuildable from this repository: one VPS with Docker Compose for
 Umami must not be reachable from outside ([#62](https://github.com/romulospl/stellytics/issues/62), [docs/umami.md](../docs/umami.md)): anyone reaching its `/api/send` would bypass the gateway's anti-bot and IP truncation.
 
 - The `umami` service publishes no port in any Compose file used for deployment. `compose/umami-port.yaml` publishes on `127.0.0.1` and is for development and CI only.
-- **Caddy has no route to Umami**, neither UI nor API. It publishes only the `ingest-web` gateway (`/e`, `/c`, `/s/` and `/healthz`), the stack check status (`/healthz/stack`, answered by Caddy itself from `STELLYTICS_DATA_DIR/status`), the portal and the collector's OTLP routes. Checked on every PR by `compose/test/prod-stack-test.sh`.
+- **Caddy has no route to Umami**, neither UI nor API. It publishes only the `ingest-web` gateway (`/e`, `/x`, `/c`, `/s/` and `/healthz`), the stack check status (`/healthz/stack`, answered by Caddy itself from `STELLYTICS_DATA_DIR/status`), the portal and the collector's OTLP routes. Checked on every PR by `compose/test/prod-stack-test.sh`.
 - Caddy is the only service with public ports; upstreams talk only over the internal Docker network.
 - The VPS firewall (set at the provider) opens only 22, 80 and 443. To administer Umami, use the SSH tunnel (`scripts/admin-tunnel.sh`).

@@ -40,6 +40,27 @@ test("Static HTML: one page view per loaded page", async ({ page }) => {
   await expectPageviews(website, ["/", "/docs.html"]);
 });
 
+test("Static HTML: a visitor who refuses sends nothing, on this page or the next", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (/\/(e|c)(\?|$)/.test(r.url())) requests.push(r.url());
+  });
+  const firstEvent = page.waitForResponse((r) => r.url().endsWith("/e"));
+  await page.goto("http://127.0.0.1:4001/");
+  await firstEvent;
+  await page.getByRole("button", { name: "Do not count my visits" }).click();
+  requests.length = 0;
+
+  const script = page.waitForResponse((r) => r.url().endsWith("/n.js"));
+  await page.getByRole("link", { name: "Documentation" }).click();
+  await script;
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (window as unknown as { stellytics: { allowed(): boolean } }).stellytics.allowed())).toBe(false);
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => ({ ...localStorage }))).toEqual({ "stellytics.choice": "out" });
+  expect(await page.context().cookies()).toEqual([]);
+});
+
 test("SPA: counts each route change without reloading", async ({ page }) => {
   const website = site("SITE_SPA");
   await page.goto("http://127.0.0.1:4002/");

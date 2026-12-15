@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import {
+  CHOICE_KEY,
   cleanReferrer,
   leadingZeroBits,
   NAVIGATION_DELAY_MS,
@@ -43,31 +44,30 @@ function sha256(text: string): Uint8Array {
 }
 
 describe("pageUrl", () => {
-  it("keeps only the utm_* parameters", () => {
-    expect(pageUrl(new URL("https://a.example/docs?email=x@y.z&utm_source=news&token=1"))).toBe(
-      "/docs?utm_source=news",
-    );
+  it("drops the whole query string, campaign parameters included", () => {
+    expect(pageUrl(new URL("https://a.example/docs?email=x@y.z&utm_source=news&token=1"))).toBe("/docs");
     expect(pageUrl(new URL("https://a.example/docs?q=1#sec"))).toBe("/docs");
   });
 
   it("keeps SPA routes in the fragment, without query", () => {
-    expect(pageUrl(new URL("https://a.example/?utm_source=x#/account/1?token=2"))).toBe(
-      "/?utm_source=x#/account/1",
-    );
+    expect(pageUrl(new URL("https://a.example/?utm_source=x#/account/1?token=2"))).toBe("/#/account/1");
     expect(pageUrl(new URL("https://a.example/#!/docs"))).toBe("/#/docs");
     expect(pageUrl(new URL("https://a.example/app#access_token=abc"))).toBe("/app");
   });
 });
 
 describe("cleanReferrer", () => {
-  it("removes query string and fragment", () => {
-    expect(cleanReferrer("https://ref.example/p?q=1#x", "a.example")).toBe("https://ref.example/p");
+  it("keeps only the site, never the page", () => {
+    expect(cleanReferrer("https://ref.example/p?q=1#x", "a.example")).toBe("https://ref.example");
+    expect(cleanReferrer("http://ref.example:8080/p", "a.example")).toBe("http://ref.example:8080");
+    expect(cleanReferrer("android-app://com.example.mail/x", "a.example")).toBe("android-app://com.example.mail");
   });
 
   it("ignores the site itself and invalid values", () => {
     expect(cleanReferrer("https://a.example/other", "a.example")).toBe("");
     expect(cleanReferrer("not a url", "a.example")).toBe("");
     expect(cleanReferrer("", "a.example")).toBe("");
+    expect(cleanReferrer("about:client", "a.example")).toBe("");
   });
 });
 
@@ -120,10 +120,9 @@ describe("start", () => {
     expect(event.payload).toEqual({
       website: SITE,
       hostname: location.hostname,
-      url: "/home?utm_campaign=launch",
+      url: "/home",
       referrer: "",
       title: "Home",
-      language: navigator.language,
       screen: `${screen.width}x${screen.height}`,
     });
     expect(event.p.t).toBe(TOKEN);
@@ -139,7 +138,7 @@ describe("start", () => {
     const event = sent(fetchMock)[1]!;
     expect(event.payload).toMatchObject({
       website: SITE,
-      url: "/home?utm_campaign=launch",
+      url: "/home",
       name: "signup_clicked",
       data: { plan: "pro", seats: 3, trial: true },
     });
@@ -403,9 +402,9 @@ describe("start", () => {
 
     await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(3));
     const events = sent(fetchMock).map((e) => e.payload);
-    expect(events.map((e) => e.url)).toEqual(["/home?utm_campaign=launch", "/docs", "/home"]);
-    expect(events[1]).toMatchObject({ title: "Docs", referrer: `${location.origin}/home` });
-    expect(events[2]).toMatchObject({ referrer: `${location.origin}/docs` });
+    expect(events.map((e) => e.url)).toEqual(["/home", "/docs", "/home"]);
+    expect(events[1]).toMatchObject({ title: "Docs", referrer: location.origin });
+    expect(events[2]).toMatchObject({ referrer: location.origin });
   });
 
   it("counts SPA routes by fragment (hashchange)", async () => {
@@ -422,11 +421,119 @@ describe("start", () => {
 
     await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(3));
     const events = sent(fetchMock).map((e) => e.payload);
-    expect(events.map((e) => e.url)).toEqual(["/home?utm_campaign=launch", "/home#/docs", "/home"]);
-    expect(events[2]).toMatchObject({ referrer: `${location.origin}/home#/docs` });
+    expect(events.map((e) => e.url)).toEqual(["/home", "/home#/docs", "/home"]);
+    expect(events[2]).toMatchObject({ referrer: location.origin });
   });
 
-  it("writes no cookie or storage", async () => {
+  describe("the visitor's choice", () => {
+    type Api = { event(n: string): void; optOut(): void; optIn(): void; allowed(): boolean };
+    const api = () => (window as unknown as { stellytics: Api }).stellytics;
+    // Long enough for a proof already being solved to finish and be sent.
+    const settle = async () => {
+      for (let i = 0; i < 2000; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    afterEach(async () => {
+      await settle();
+      localStorage.clear();
+      delete (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl;
+    });
+
+    it("optOut stops page views and events, and lasts across page loads", async () => {
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      expect(api().allowed()).toBe(true);
+      expect(localStorage.length).toBe(0);
+
+      api().optOut();
+      expect(api().allowed()).toBe(false);
+      api().event("clicked");
+      history.pushState(null, "", "/docs");
+      vi.advanceTimersByTime(NAVIGATION_DELAY_MS);
+      await settle();
+      expect(posts(fetchMock)).toHaveLength(1);
+
+      // Next page load: not even the challenge is requested.
+      stop();
+      fetchMock.mockClear();
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      await settle();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("stores only the choice", async () => {
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      api().optOut();
+      expect({ ...localStorage }).toEqual({ [CHOICE_KEY]: "out" });
+      api().optIn();
+      expect({ ...localStorage }).toEqual({ [CHOICE_KEY]: "in" });
+      expect(document.cookie).toBe("");
+    });
+
+    it("sends nothing already in progress when the visitor refuses", async () => {
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      api().optOut();
+      await settle();
+      expect(posts(fetchMock)).toHaveLength(0);
+    });
+
+    it("optIn after optOut counts the current page once", async () => {
+      localStorage.setItem(CHOICE_KEY, "out");
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      api().optIn();
+      api().optIn();
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      api().optOut();
+      api().optIn();
+      await settle();
+      expect(posts(fetchMock)).toHaveLength(1);
+    });
+
+    it("Global Privacy Control sends nothing, even after optIn", async () => {
+      Object.defineProperty(navigator, "globalPrivacyControl", { value: true, configurable: true });
+      stop = start(script({ src: SRC, "data-site": SITE }));
+      api().optIn();
+      api().event("clicked");
+      await settle();
+      expect(api().allowed()).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each(["required", "", "yes"])("data-consent=%j waits for optIn, then keeps it", async (value) => {
+      stop = start(script({ src: SRC, "data-site": SITE, "data-consent": value }));
+      api().event("clicked");
+      history.pushState(null, "", "/docs");
+      vi.advanceTimersByTime(NAVIGATION_DELAY_MS);
+      await settle();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(localStorage.length).toBe(0);
+
+      api().optIn();
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      expect(sent(fetchMock)[0]!.payload.url).toBe("/docs");
+
+      stop();
+      stop = start(script({ src: SRC, "data-site": SITE, "data-consent": value }));
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(2));
+    });
+
+    it("keeps the choice for the page when storage is blocked", async () => {
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+      try {
+        stop = start(script({ src: SRC, "data-site": SITE }));
+        await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+        api().optOut();
+        api().event("clicked");
+        await settle();
+        expect(posts(fetchMock)).toHaveLength(1);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+  });
+
+  it("writes no cookie or storage unless the visitor chooses", async () => {
     const cookie = vi.spyOn(document, "cookie", "set");
     const setItem = vi.spyOn(Storage.prototype, "setItem");
 

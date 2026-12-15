@@ -161,6 +161,26 @@ func TestEventRelayedToUmami(t *testing.T) {
 	}
 }
 
+// A browser with Global Privacy Control on is never measured, whatever the
+// script version. Only the value 1 is a signal.
+func TestGlobalPrivacyControlDropsEvent(t *testing.T) {
+	for value, want := range map[string]int{"1": 0, "0": 1, "": 1} {
+		t.Run("Sec-GPC="+value, func(t *testing.T) {
+			s := newSetup(t)
+			var hdr []string
+			if value != "" {
+				hdr = []string{"Sec-GPC", value}
+			}
+			if resp := post(t, s, "text/plain", eventBody(activeSite), hdr...); resp.StatusCode != http.StatusNoContent {
+				t.Errorf("status = %d, want 204", resp.StatusCode)
+			}
+			if n := len(s.umami.received()); n != want {
+				t.Errorf("umami received %d events, want %d", n, want)
+			}
+		})
+	}
+}
+
 func TestEventDropsFieldsOutsideAllowlist(t *testing.T) {
 	s := newSetup(t)
 	body := `{"type":"event","extra":1,` + proofField(activeSite) + `,"payload":{"website":"` + activeSite + `","url":"/",` +

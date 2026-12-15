@@ -109,6 +109,15 @@ func (g *gateway) event(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Global Privacy Control: the browser says the visitor refuses. The script
+	// already sends nothing since v1.7.0; this covers the older versions, which
+	// cannot change (decision 0020).
+	if r.Header.Get("Sec-GPC") == "1" {
+		g.log.Debug("event dropped", "reason", "global privacy control")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mt != "text/plain" && mt != "application/json" {
 		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)

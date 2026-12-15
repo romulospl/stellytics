@@ -58,7 +58,7 @@ A restore to `LATEST` replays every archived WAL segment, so what was erased bef
 3. **Point in time only: erasures made after `TARGET` come back.** Before the restore, while the current database still opens, save the list of what was erased since `TARGET` (run it against the database that is about to be replaced, or against a copy started from `postgres.before-*`):
 
    ```sql
-   SELECT a.at, a.action, t.slug FROM audit_log a JOIN tenant t ON t.id = a.tenant_id
+   SELECT a.at, a.action, t.slug, a.details FROM audit_log a JOIN tenant t ON t.id = a.tenant_id
    WHERE a.action IN ('tenant.purged', 'account.deleted', 'visitor.erased') AND a.at >= '<TARGET>'
    ORDER BY a.at;
    ```

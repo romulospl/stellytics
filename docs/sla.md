@@ -2,7 +2,7 @@
 
 Issue [#52](https://github.com/romulospl/stellytics/issues/52). Architecture decision in [ADR 0016](decisions.md#0016-production-on-a-vps) (production on a single VPS, without high availability).
 
-> **Required reading.** The production architecture **does not sustain the RFP targets** (99.99% for ingestion and 99.90% for dashboards): it is a single VPS, with a single Postgres and no replica ([ADR 0016](decisions.md#0016-production-on-a-vps)). High availability was taken out of scope because the RFP does not demand it as an architecture requirement. This document separates what is an RFP **target** from what is a project **commitment**: the commitment is **99.5% per month for ingestion and for dashboards**, and vulnerability fixes within **24 hours (critical) and 7 calendar days (high)**. Today there is a proof of concept live (`stellytics.xyz`, `e.stellytics.xyz` and `otlp.stellytics.xyz`), hosted in Brazil and without pilots; production moves to an EU region in Tranche 1. No availability measurement has been published yet.
+> **Required reading.** The production architecture **does not sustain the RFP targets** (99.99% for ingestion and 99.90% for dashboards): it is a single VPS, with a single Postgres and no replica ([ADR 0016](decisions.md#0016-production-on-a-vps)). High availability was taken out of scope because the RFP does not demand it as an architecture requirement. This document separates what is an RFP **target** from what is a project **commitment**: the commitment is **99.5% per month for ingestion and for dashboards**, vulnerability fixes within **24 hours (critical) and 7 calendar days (high)**, and support responses within **1, 2 or 5 business days depending on severity** ([`support.md`](support.md)). Today there is a proof of concept live (`stellytics.xyz`, `e.stellytics.xyz` and `otlp.stellytics.xyz`), hosted in Brazil and without pilots; production moves to an EU region in Tranche 1. No availability measurement has been published yet.
 
 ## 1. The RFP targets
 
@@ -23,9 +23,9 @@ Source: RFP `scf-web-api-analytics` ("Web and API Analytics for Stellar Ecosyste
 | API ingestion | 99.99% | **99.5% per calendar month**. Collector and `rollup` in `prod.yaml`, on the same VPS, behind Caddy (ADR 0012) | External test of the OTLP host (the monitoring `API_URL`) | Collector replica and end-to-end measurement |
 | Dashboards (portal and read API) | 99.90% | **99.5% per calendar month**, measured and reported | One VPS: the 43 min/month budget of the RFP target is consumed by one bad deploy or one VPS outage; the 99.5% one (3 h 36 min) fits both | Database replica and failover, replicated portal |
 | Critical and high vulnerabilities | 24 h | **Assessment within 48 h; fix within 24 hours (critical) and 7 calendar days (high)** from receipt or internal identification (`SECURITY.md`); see section 5 | The technical process (signed release, deploy by digest) can be fast; there is no continuous on-call | Continuous on-call and rehearsals to extend the 24 h to high ones |
-| Support tickets | 5 and 10 business days | **The same 5 and 10 business days**, through public issues ([`support.md`](support.md)) | Two people responsible (Dione and Rômulo) | n/a |
+| Support tickets | 5 and 10 business days | **By severity, through public issues ([`support.md`](support.md)):** critical 1 business day to respond and 2 to resolve; high 2 and 5; normal 5 and 10 (the RFP numbers) | Two people responsible (Dione and Rômulo), no on-call: the targets count business days only | n/a |
 
-**Decision:** commit to 99.5% availability per calendar month for ingestion (web and API) and for dashboards, and, with two maintainers and no continuous on-call, assessment of possibly critical or high reports within 48 hours and a fix within 24 hours (critical) and 7 calendar days (high), counted from receipt or internal identification. The RFP targets of 99.99% and 99.90% are not guaranteed: they would require the high availability that ADR 0016 took out of scope.
+**Decision:** commit to 99.5% availability per calendar month for ingestion (web and API) and for dashboards, and, with two maintainers and no continuous on-call, assessment of possibly critical or high reports within 48 hours and a fix within 24 hours (critical) and 7 calendar days (high), counted from receipt or internal identification. For support, the commitment is the table by severity in [`support.md`](support.md), whose slowest row is the RFP's 5 and 10 business days. The RFP targets of 99.99% and 99.90% are not guaranteed: they would require the high availability that ADR 0016 took out of scope.
 
 ## 3. What is measured and how
 
@@ -64,7 +64,17 @@ This expression and the `component` label (used in `alerts.yml`) **were not exec
 
 ### 3.4 Monthly report
 
-By the 5th business day of the following month, a public note in `docs/` or an issue, with: availability per component, minutes of unavailability, each incident (start, end, cause, fix), exclusions applied, and the month's critical and high vulnerabilities with the time to fix. There is **no** automation or template yet; the first report requires creating both.
+By the 5th business day of the following month, a public note in `docs/` or an issue, with: availability per component, minutes of unavailability, each incident (start, end, cause, fix), exclusions applied, the month's critical and high vulnerabilities with the time to fix, and the support figures of section 3.5. There is **no** automation or template yet; the first report requires creating both.
+
+### 3.5 Support targets
+
+The targets by severity are in [`support.md`](support.md). They are measured from the public issues:
+
+- **Start:** the time the issue was opened. **First response:** the time of the first comment from a maintainer that engages with the report. **Resolution:** the time the requester is told that the fix is confirmed or that a reasoned answer concludes the request, or, for critical and high issues, that a workaround is in place.
+- **Severity:** the `severity` label recorded on the issue by the maintainer who gave the first response.
+- **Report:** for each severity, the number of issues opened, the time to first response and to resolution, and how many met the target. An issue that missed its target is listed with the reason.
+- **Window:** calendar month in UTC, as in section 3.3. Business days are Monday to Friday in UTC.
+- **Limit:** the figures are read from the issue timestamps by hand; there is no automation yet, as with the rest of the monthly report.
 
 ## 4. What each target needs
 
@@ -101,4 +111,4 @@ Script for a critical one, counted from receipt or internal identification, not 
 
 ## 7. What this document does not do yet
 
-No availability measurement has been published: the proof of concept is live, but the first monthly report does not exist yet, and the vulnerability script has not been exercised on a real case. There is no synthetic end-to-end probe, automated monthly report or pager. The private vulnerability channel was enabled on 19 November 2026.
+No availability or support measurement has been published: the proof of concept is live, but the first monthly report does not exist yet, and the vulnerability script has not been exercised on a real case. There is no synthetic end-to-end probe, automated monthly report or pager. The private vulnerability channel was enabled on 19 November 2026.

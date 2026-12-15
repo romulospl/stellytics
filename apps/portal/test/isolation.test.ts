@@ -375,7 +375,7 @@ describe("SCF read keys (#48)", () => {
     const op = { userId: operatorId } as import("@/lib/access").OperatorContext;
     const { key } = await createReadKey(op, { name: "tenants" });
     const ids = async (path: string, route: (r: Request) => Promise<Response>) =>
-      ((await (await get(route, path, key)).json()) as { projects: { id: string }[] }).projects.map((p) => p.id);
+      ((await (await get(route, `${path}?limit=500`, key)).json()) as { projects: { id: string }[] }).projects.map((p) => p.id);
 
     for (const [path, route] of READ_ROUTES) {
       const seen = await ids(path, route);

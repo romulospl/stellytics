@@ -16,6 +16,9 @@ function required(name: string): string {
   throw new Error(`Environment variable ${name} is not set`);
 }
 
+// Requests per minute per read key when READ_API_LIMIT is not set (#199).
+export const READ_API_DEFAULT_LIMIT = 300;
+
 export const env = {
   get databaseUrl() {
     return required("DATABASE_URL");
@@ -46,6 +49,12 @@ export const env = {
   // Read on every sign-up; changing the value requires restarting the portal.
   get signupApproval() {
     return ["1", "true"].includes((process.env.SIGNUP_APPROVAL ?? "").trim().toLowerCase());
+  },
+  // Requests per minute per key of the SCF read API (#199). Empty or not a
+  // positive integer: the default.
+  get readApiLimit() {
+    const raw = (process.env.READ_API_LIMIT ?? "").trim();
+    return /^[1-9]\d{0,8}$/.test(raw) ? Number(raw) : READ_API_DEFAULT_LIMIT;
   },
   // Public demo (/demo, /operator and the tracker tag on the home page):
   // slug of the one tenant those pages read. Empty (the default): the demo

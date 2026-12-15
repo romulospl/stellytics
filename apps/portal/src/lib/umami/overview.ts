@@ -118,11 +118,13 @@ async function siteList(site: SiteIds, type: Breakdown, period: Period, closed: 
   return mergePoints([days.map((d) => ({ x: d.value, y: d.count })), points]);
 }
 
+// `tenantIds` restricts the reading to those projects (a page of the read API, #199).
 export async function getWebOverview(
   ctx: OperatorContext,
   period: Period,
+  tenantIds?: string[],
 ): Promise<{ projects: ProjectWebStats[]; unavailable: number }> {
-  return webOverview(await listActiveTenantSites(ctx), period, (...args) => readOperatorWebAggregates(ctx, ...args));
+  return webOverview(await listActiveTenantSites(ctx, tenantIds), period, (...args) => readOperatorWebAggregates(ctx, ...args));
 }
 
 // Same numbers for the public demo's operator view: the Umami IDs come only

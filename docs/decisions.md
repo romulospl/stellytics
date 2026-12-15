@@ -60,7 +60,8 @@ Replaced by [0016](#0016-production-on-a-vps). What remains: **continuous WAL-G 
 
 - `GET /api/v1/projects`, `/api/v1/web` and `/api/v1/api` in the portal, authenticated by an operator read key `nrk_<prefix>_<secret>`. Only the prefix and SHA-256 are stored.
 - One scope: the global metrics of active projects, the same as the operator dashboards. A key works while its creator is an operator; at most 20 active keys.
-- Limits in memory: 60 requests per minute per key, 120 key lookups per minute per truncated IP. Every rejection is the same `401`. No CORS: server to server only.
+- `/web` and `/api` filter by `project=<slug>`, and the three endpoints paginate by slug with `limit` (default 100, maximum 500) and an opaque `cursor` (#199). A slug that is not an active project gets `400`, whether or not it exists.
+- Limits in memory: 300 requests per minute per key (`READ_API_LIMIT`; 60 before #199), and twice that in key lookups per minute per truncated IP, so one client can use its whole key. Every rejection is the same `401`. No CORS: server to server only.
 - **Why:** the SCF feeds spreadsheets and reports without access to Umami or the database, through the same isolated data layer.
 
 ## 0007. Sign-up with approval

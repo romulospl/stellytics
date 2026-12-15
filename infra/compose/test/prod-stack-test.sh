@@ -104,6 +104,11 @@ done
 # The visitor's erasure request (decision 0021) reaches the gateway, which only
 # takes a POST there: a GET gets the gateway's 405, not Caddy's 404.
 [ "$(get ingest.localhost /x)" = 405 ] || fail "ingestion host should route /x to the gateway"
+# data-consent="auto" (decision 0022): the gateway has the country database, and
+# an address with no country, like this one, needs opt-in.
+compose logs ingest-web | grep -q "country database open" || fail "the gateway should open the country database"
+curl -sk --resolve ingest.localhost:443:127.0.0.1 "https://ingest.localhost/c?o=1&s=6f1c2b9e-3a4d-4c8e-9f00-1234567890ab" | grep -q '"o":1' ||
+  fail "an unknown country should need opt-in"
 # The bare root sends a browser to the portal demo.
 [ "$(curl -sk --resolve ingest.localhost:443:127.0.0.1 -o /dev/null -w '%{http_code} %{redirect_url}' https://ingest.localhost/)" = "302 https://portal.localhost/demo" ] || fail "ingestion host root should redirect to /demo"
 # On the portal host, /api/heartbeat belongs to Next (404), not Umami.

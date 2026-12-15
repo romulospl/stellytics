@@ -86,7 +86,7 @@ services:
 
   umami:
     # Same image as the local environment; upgraded only by PR (CLAUDE.md).
-    image: ghcr.io/umami-software/umami:3.4.1@sha256:e69d1a7932e9dab0fc523edc7be1f3a53f3c261f57856fc2167ae74a8fc022e8
+    image: &umami-image ghcr.io/umami-software/umami:3.4.1@sha256:e69d1a7932e9dab0fc523edc7be1f3a53f3c261f57856fc2167ae74a8fc022e8
     environment:
       DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:?}@postgres:5432/umami
       APP_SECRET: ${UMAMI_APP_SECRET:?}
@@ -157,6 +157,21 @@ services:
     logging: *logging
     networks: [internal]
 
+  # Copies the country database that ships in the Umami image to a volume the
+  # gateway reads (data-consent="auto", decision 0022). It runs once per `up` and
+  # exits. The database has its own license (docs/third-party-notices.md), so it
+  # is read from there instead of being put in the gateway's image.
+  geo-db:
+    image: *umami-image
+    user: "0:0"
+    network_mode: none
+    # Renamed into place: a running gateway keeps reading the file it opened.
+    entrypoint: ["sh", "-c", "cp /app/geo/GeoLite2-City.mmdb /geo/new && mv /geo/new /geo/GeoLite2-City.mmdb"]
+    volumes:
+      - geo-db:/geo
+    restart: "no"
+    logging: *logging
+
   ingest-web:
     build:
       context: ../..
@@ -166,6 +181,7 @@ services:
       DATABASE_URL: postgresql://stellytics_ingest:${STELLYTICS_INGEST_DB_PASSWORD:?}@postgres:5432/stellytics
       UMAMI_URL: http://umami:3000
       CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-x-stellytics-client-ip}
+      GEO_DB: /geo/GeoLite2-City.mmdb
       # Trusts only Caddy, which has a fixed IP on the Docker network.
       TRUSTED_PROXIES: 172.30.0.10,fd30:6e6f:7466::10
       PROOF_SECRET: ${INGEST_PROOF_SECRET:?}
@@ -185,6 +201,10 @@ services:
       # The ingest_site view comes from the migrations the portal applies on startup.
       portal:
         condition: service_healthy
+      geo-db:
+        condition: service_completed_successfully
+    volumes:
+      - geo-db:/geo:ro
     healthcheck:
       test: ["CMD", "/ingest-web", "-healthcheck"]
       interval: 10s
@@ -297,3 +317,6 @@ networks:
       config:
         - subnet: 172.30.0.0/24
         - subnet: fd30:6e6f:7466::/64
+
+volumes:
+  geo-db:

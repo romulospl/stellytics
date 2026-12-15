@@ -30,6 +30,7 @@ import (
 	"github.com/romulospl/stellytics/services/ingest-web/internal/erase"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/fingerprint"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/limit"
+	"github.com/romulospl/stellytics/services/ingest-web/internal/optin"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/proof"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/relay"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/site"
@@ -102,6 +103,15 @@ func run(log *slog.Logger) error {
 		go logSaturated(ctx, log, limited, time.Minute)
 	}
 
+	// Without the database the gateway still runs: a tag with
+	// data-consent="auto" then asks every visitor for consent.
+	optIn, err := optin.Open(cfg.GeoDB)
+	if err != nil {
+		log.Warn("no country database: data-consent=\"auto\" asks for consent everywhere", "err", err)
+	} else {
+		log.Info("country database open")
+	}
+
 	eraseLimits := limit.New(1/eraseEvery.Seconds(), eraseBurst, time.Hour)
 	go eraseLimits.Run(ctx, time.Minute)
 
@@ -115,6 +125,7 @@ func run(log *slog.Logger) error {
 		erasures:    erase.PG{Pool: pool},
 		eraseLimits: eraseLimits,
 		token:       keys.TokenOn,
+		optIn:       optIn,
 		scripts:     scripts,
 		health: newCachedHealth(5*time.Second, func(ctx context.Context) error {
 			if err := pool.Ping(ctx); err != nil {

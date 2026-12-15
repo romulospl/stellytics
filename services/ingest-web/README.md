@@ -17,7 +17,7 @@ Still to come: JS execution proof (#25), fingerprint limit per IP (#26), IP pers
 | Route | What it does |
 |---|---|
 | `POST /e` | Receives the event. Accepts JSON with `Content-Type` `text/plain` (what the script uses, to avoid the CORS preflight) or `application/json`. Answers `204` when the event was relayed. |
-| `GET /c?s=<website>` | Challenge of the JS execution proof (#25): `{"t":"<token>","d":<bits>}`, with `Cache-Control: no-store`. It does not query `ingest_site`, so it does not reveal whether the site exists. `400` without a UUID in `s`. |
+| `GET /c?s=<website>` | Challenge of the JS execution proof (#25): `{"t":"<token>","d":<bits>}`, with `Cache-Control: no-store`. It does not query `ingest_site`, so it does not reveal whether the site exists. With `&o=1` it adds `"o":1` or `0`: whether the visitor's country needs opt-in (decision 0022). `400` without a UUID in `s`. |
 | `POST /x` | A visitor's request to erase their visits of the day on one site (decision 0021): `{"website":"<id>","p":{"t":"<token>","n":"<nonce>"}}`. Taken only when `Origin` is the site's registered domain or a subdomain of it. Answers `204` to a request with a valid proof whether it was queued or dropped; `429` on the limit and `503` on a database failure. |
 | `OPTIONS /e`, `OPTIONS /x` | CORS preflight, for clients that send `application/json`. |
 | `GET /s/<path>` | Files from `SCRIPT_DIR`, with `Cache-Control: public, max-age=31536000, immutable` and `Access-Control-Allow-Origin: *` (SRI requires `crossorigin`). Directories and paths outside `SCRIPT_DIR` give `404`. |
@@ -105,7 +105,7 @@ It comes from `RemoteAddr`. `X-Forwarded-For` is only read when the connection a
 
 ## Privacy (#24)
 
-- **IP:** Umami receives only the truncated IP (last IPv4 octet zeroed, IPv6 cut at /48) and geolocates from it. The full IP does not go to the database, the log or the cache.
+- **IP:** Umami receives only the truncated IP (last IPv4 octet zeroed, IPv6 cut at /48) and geolocates from it. For `data-consent="auto"` the gateway also looks up the country of the truncated IP, in memory, and answers only whether opt-in is needed. The full IP does not go to the database, the log or the cache.
 - **Logs:** no record carries IP, `X-Forwarded-For` or `User-Agent`. A panic is handled by the gateway itself, because `net/http` would log it with the client's address.
 - **Cookies:** no response sets a cookie, and the incoming `Cookie` is not relayed to Umami. The script sets no cookie and keeps no identifier; it stores only the visitor's choice to be counted or not, after they make it (decision 0020).
 - **Erasure by the visitor (`POST /x`):** the gateway queues the site and the day's visitor token for `services/rollup` to erase; it stores and logs nothing else about the request. See `internal/erase` and decision 0021.
@@ -123,6 +123,7 @@ It comes from `RemoteAddr`. `X-Forwarded-For` is only read when the connection a
 | `LISTEN_ADDR` | `:8080` | HTTP address |
 | `CLIENT_IP_HEADER` | `x-stellytics-client-ip` | Header with the truncated IP; the `umami` service uses the same variable |
 | `SCRIPT_DIR` | empty (`/scripts` in the image) | Directory served at `/s/`; empty turns the route off |
+| `GEO_DB` | empty (`/geo/GeoLite2-City.mmdb` in Compose) | GeoLite2 City database, for `GET /c?o=1`; without it every country needs opt-in |
 | `TRUSTED_PROXIES` | empty | CIDRs or IPs, comma-separated |
 | `RATE_LIMIT` | `20` | Events per second per truncated IP |
 | `RATE_BURST` | `40` | Token bucket burst |

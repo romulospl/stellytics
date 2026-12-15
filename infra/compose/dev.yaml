@@ -32,7 +32,7 @@ services:
 
   umami:
     # Umami v3.4.1, pinned by tag and digest. Upgrade only by PR (see CLAUDE.md).
-    image: ghcr.io/umami-software/umami:3.4.1@sha256:e69d1a7932e9dab0fc523edc7be1f3a53f3c261f57856fc2167ae74a8fc022e8
+    image: &umami-image ghcr.io/umami-software/umami:3.4.1@sha256:e69d1a7932e9dab0fc523edc7be1f3a53f3c261f57856fc2167ae74a8fc022e8
     environment:
       DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:-umami}@postgres:5432/umami
       APP_SECRET: ${UMAMI_APP_SECRET:-dev-only-umami-app-secret}
@@ -130,6 +130,20 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  # Copies the country database that ships in the Umami image to a volume the
+  # gateway reads (data-consent="auto", decision 0022). It runs once per `up` and
+  # exits. The database has its own license (docs/third-party-notices.md), so it
+  # is read from there instead of being put in the gateway's image.
+  geo-db:
+    image: *umami-image
+    user: "0:0"
+    network_mode: none
+    # Renamed into place: a running gateway keeps reading the file it opened.
+    entrypoint: ["sh", "-c", "cp /app/geo/GeoLite2-City.mmdb /geo/new && mv /geo/new /geo/GeoLite2-City.mmdb"]
+    volumes:
+      - geo-db:/geo
+    restart: "no"
+
   ingest-web:
     build:
       context: ../..
@@ -140,6 +154,7 @@ services:
       DATABASE_URL: postgresql://stellytics_ingest:${STELLYTICS_INGEST_DB_PASSWORD:-stellytics_ingest}@postgres:5432/stellytics
       UMAMI_URL: http://umami:3000
       CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-x-stellytics-client-ip}
+      GEO_DB: /geo/GeoLite2-City.mmdb
       # CIDRs of the proxies whose X-Forwarded-For is trusted (Caddy, in production).
       TRUSTED_PROXIES: ${INGEST_TRUSTED_PROXIES:-}
       RATE_LIMIT: ${INGEST_RATE_LIMIT:-20}
@@ -160,6 +175,10 @@ services:
       # The ingest_site view comes from the migrations the portal applies on startup.
       portal:
         condition: service_healthy
+      geo-db:
+        condition: service_completed_successfully
+    volumes:
+      - geo-db:/geo:ro
     ports:
       - "127.0.0.1:${INGEST_WEB_PORT:-3002}:8080"
     healthcheck:
@@ -229,4 +248,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  geo-db:
   postgres-data:

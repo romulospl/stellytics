@@ -6,6 +6,7 @@ Tracking script in TypeScript, bundled with esbuild. Created in [#22](https://gi
 - Sends a payload compatible with Umami's `/api/send`, always through the gateway (`services/ingest-web`), at `POST /e` on the same origin as the script.
 - No cookies and no identifier. The only thing it stores in the browser is the visitor's own choice (`stellytics.choice` in `localStorage`, `in` or `out`), and only after they make one ([decision 0020](../../docs/decisions.md#0020-visitor-choice-in-the-script)).
 - Since v1.7.0 the query string is never sent, `utm_*` included, and the referrer is only the site (scheme and host).
+- Consent by country (v1.9.0): `data-consent="auto"` waits for `optIn()` only where the visitor's country needs it, and `needsConsent()` tells the banner whether to appear (decision 0022).
 - Erasure on refusal (v1.8.0): `optOut()` also asks the gateway to erase that browser's visits of the day (`POST /x`, decision 0021).
 - Visitor's choice (v1.7.0): `window.stellytics.optOut()`, `optIn()` and `allowed()`. With `data-consent="required"` on the tag, nothing is sent before `optIn()`. A browser with Global Privacy Control on is never measured.
 - In an SPA, it counts every route change (`pushState`, `replaceState` and `popstate`).
@@ -28,8 +29,8 @@ window.stellytics?.wallets(StellarWalletsKit, KitEventType);
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.8.0/n.js"
-  integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
+  src="https://<gateway>/s/v1.9.0/n.js"
+  integrity="sha384-FYa6eO/yeIUumxzekmxfq+Fg8tC8y8AW8Ee7B1lQNwDhCS7CKvuti6s7dZ7L3N2g"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>

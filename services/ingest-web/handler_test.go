@@ -20,6 +20,7 @@ import (
 	"github.com/romulospl/stellytics/services/ingest-web/internal/clientip"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/fingerprint"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/limit"
+	"github.com/romulospl/stellytics/services/ingest-web/internal/optin"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/proof"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/relay"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/site"
@@ -178,6 +179,68 @@ func TestGlobalPrivacyControlDropsEvent(t *testing.T) {
 				t.Errorf("umami received %d events, want %d", n, want)
 			}
 		})
+	}
+}
+
+// The challenge says whether the visitor's country asks for opt-in, only when
+// the script asks, and never names the country (decision 0022).
+func TestChallengeOptIn(t *testing.T) {
+	const french, german = "198.51.100.77", "203.0.113.77"
+	var looked []string
+	var mu sync.Mutex
+	s := newSetup(t, func(g *gateway) {
+		g.ips = clientip.Resolver{Trusted: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+		g.optIn = optin.New(func(ip netip.Addr) (string, string) {
+			mu.Lock()
+			defer mu.Unlock()
+			looked = append(looked, ip.String())
+			return map[string]string{"198.51.100.0": "FR", "203.0.113.0": "DE"}[ip.String()], ""
+		})
+	})
+	get := func(query, ip string) (string, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, s.server.URL+"/c?s="+activeSite+query, nil)
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var body map[string]any
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &body) != nil {
+			t.Fatalf("status = %d, body %s", resp.StatusCode, raw)
+		}
+		return string(raw), body
+	}
+
+	for _, query := range []string{"", "&o=0", "&o="} {
+		if _, body := get(query, french); body["o"] != nil || body["t"] == nil || body["d"] == nil {
+			t.Errorf("%q: body = %v; want the challenge alone", query, body)
+		}
+	}
+	if len(looked) != 0 {
+		t.Errorf("looked up %v for sites that did not ask", looked)
+	}
+	for ip, want := range map[string]float64{french: 0, german: 1, "192.0.2.77": 1} {
+		raw, body := get("&o=1", ip)
+		if body["o"] != want || body["t"] == nil {
+			t.Errorf("%s: body = %v; want o = %v with the challenge", ip, body, want)
+		}
+		if len(body) != 3 {
+			t.Errorf("%s: the answer carries more than the challenge and the rule: %s", ip, raw)
+		}
+	}
+	for _, ip := range looked {
+		if !strings.HasSuffix(ip, ".0") {
+			t.Errorf("looked up %s, want only truncated IPs", ip)
+		}
+	}
+
+	// A gateway without the database asks everywhere.
+	s.gw.optIn = optin.Rule{}
+	if _, body := get("&o=1", french); body["o"] != float64(1) {
+		t.Errorf("without a database: body = %v, want o = 1", body)
 	}
 }
 

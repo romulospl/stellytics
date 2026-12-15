@@ -18,6 +18,7 @@ import (
 	"github.com/romulospl/stellytics/services/ingest-web/internal/clientip"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/erase"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/fingerprint"
+	"github.com/romulospl/stellytics/services/ingest-web/internal/optin"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/proof"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/relay"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/site"
@@ -58,7 +59,9 @@ type gateway struct {
 	erasures    erase.Store
 	eraseLimits limiter
 	token       func(site string, truncatedIP netip.Addr, userAgent string) (token, day string)
-	scripts     *os.Root // nil turns /s/ off
+	// optIn tells whether the visitor's country asks for consent (decision 0022).
+	optIn   optin.Rule
+	scripts *os.Root // nil turns /s/ off
 	// health checks the dependencies on /healthz; nil always answers 200.
 	health func(context.Context) error
 	log    *slog.Logger
@@ -305,6 +308,11 @@ func (g *gateway) erase(w http.ResponseWriter, r *http.Request) {
 // challenge hands out the challenge of the JS execution proof (#25) for the
 // site in ?s=. It does not query ingest_site: the challenge does not say
 // whether the site exists.
+//
+// With ?o=1, which the script sends when the tag has data-consent="auto", the
+// answer also says whether this visitor's country asks for opt-in ("o": 1 or
+// 0). The country itself is not sent, stored or logged, and it is not even
+// looked up for a site that did not ask.
 func (g *gateway) challenge(w http.ResponseWriter, r *http.Request) {
 	cors(w)
 	ip, err := g.ips.FromRequest(r)
@@ -312,18 +320,31 @@ func (g *gateway) challenge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if !g.limits.Allow(clientip.Truncate(ip)) {
+	truncated := clientip.Truncate(ip)
+	if !g.limits.Allow(truncated) {
 		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return
 	}
-	website := r.URL.Query().Get("s")
+	query := r.URL.Query()
+	website := query.Get("s")
 	if !relay.IsUUID(website) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(g.proofs.Challenge(strings.ToLower(website)))
+	answer := struct {
+		proof.Challenge
+		OptIn *int `json:"o,omitempty"`
+	}{Challenge: g.proofs.Challenge(strings.ToLower(website))}
+	if query.Get("o") == "1" {
+		required := 0
+		if g.optIn.Required(truncated) {
+			required = 1
+		}
+		answer.OptIn = &required
+	}
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 // script serves the files in SCRIPT_DIR. Each version lives in /s/vX.Y.Z/ and

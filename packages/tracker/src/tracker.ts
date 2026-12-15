@@ -55,6 +55,14 @@ function storeChoice(choice: Choice): void {
   }
 }
 
+// The gateway's answer on GET /c: the challenge of the proof and, when asked,
+// whether the visitor's country asks for consent (decision 0022).
+interface Challenge {
+  t: string;
+  d: number;
+  o?: 0 | 1;
+}
+
 // JS execution proof: the challenge token and the nonce that solves it.
 export interface Proof {
   t: string;
@@ -115,6 +123,7 @@ export interface StellyticsApi {
   optOut(): void;
   optIn(): void;
   allowed(): boolean;
+  needsConsent(): Promise<boolean>;
 }
 
 // Generic wallet module ID (freighter, albedo...). Same charset as the gateway's
@@ -178,15 +187,23 @@ export async function solve(token: string, bits: number): Promise<string | null>
   return null;
 }
 
-// Requests the challenge from the gateway and solves it. Without crypto.subtle (page
-// not on HTTPS) or without a gateway response, returns null and no events are sent.
-async function fetchProof(url: string): Promise<Proof | null> {
+// Requests the challenge from the gateway; null without an answer.
+async function fetchChallenge(url: string): Promise<Challenge | null> {
   try {
     const response = await fetch(url, { credentials: "omit" });
-    if (!response.ok) return null;
-    const { t, d } = (await response.json()) as { t: string; d: number };
-    const n = await solve(t, d);
-    return n === null ? null : { t, n };
+    return response.ok ? ((await response.json()) as Challenge) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Solves the challenge. Without crypto.subtle (page not on HTTPS) or without a
+// gateway response, returns null and no events are sent.
+async function prove(challenge: Challenge | null): Promise<Proof | null> {
+  if (!challenge) return null;
+  try {
+    const n = await solve(challenge.t, challenge.d);
+    return n === null ? null : { t: challenge.t, n };
   } catch {
     return null;
   }
@@ -197,39 +214,66 @@ export function start(script: HTMLScriptElement | null): () => void {
   const website = script?.dataset.site ?? "";
   if (!script?.src || !UUID.test(website)) return () => {};
   const endpoint = new URL(EVENT_PATH, script.src).href;
-  const challenge = new URL(`${CHALLENGE_PATH}?s=${website}`, script.src).href;
   const eraseEndpoint = new URL(ERASE_PATH, script.src).href;
 
   // Whether this browser may be measured. With data-consent on the tag, only
   // after optIn(); without it, until optOut(). Global Privacy Control always
   // wins. The stored choice is read every time, because another tab may change it.
-  // Any value of data-consent asks for consent, so a typo never measures by mistake.
-  const consentFirst = script.dataset.consent !== undefined;
+  // Any value of data-consent asks for consent, so a typo never measures by
+  // mistake. With "auto" the gateway says whether the visitor's country needs
+  // it (decision 0022); until it answers, and if it never does, it does.
+  const auto = script.dataset.consent === "auto";
+  let consentFirst = script.dataset.consent !== undefined;
+  let answered = false;
   let choice: Choice | null = null;
+  const currentChoice = () => readChoice() ?? choice;
   const chosen = () => {
-    const current = readChoice() ?? choice;
+    const current = currentChoice();
     return current === "in" || (current === null && !consentFirst);
   };
   const allowed = () => !globalPrivacyControl() && chosen();
+  // The country matters only to whoever has not chosen.
+  const undecided = () => auto && !answered && !globalPrivacyControl() && currentChoice() === null;
 
   // One challenge per page load, renewed on pages left open for a long time.
-  let proof: Promise<Proof | null> | undefined;
-  let proofAt = 0;
-  const getProof = () => {
-    if (!proof || Date.now() - proofAt > CHALLENGE_REFRESH_MS) {
-      proofAt = Date.now();
-      // Failed? Forget the result, and the next event tries again.
-      proof = fetchProof(challenge).then((p) => {
-        if (!p) proof = undefined;
-        return p;
+  const challengeUrl = new URL(`${CHALLENGE_PATH}?s=${website}${auto ? "&o=1" : ""}`, script.src).href;
+  let challenge: Promise<Challenge | null> | undefined;
+  let challengeAt = 0;
+  const getChallenge = () => {
+    if (!challenge || Date.now() - challengeAt > CHALLENGE_REFRESH_MS) {
+      challengeAt = Date.now();
+      proof = undefined;
+      challenge = fetchChallenge(challengeUrl).then((c) => {
+        // Failed? Forget the result, and the next event tries again.
+        if (!c) challenge = undefined;
+        else if (auto) {
+          answered = true;
+          consentFirst = c.o !== 0;
+        }
+        return c;
       });
     }
+    return challenge;
+  };
+  // Solved only when there is something to send: a visitor who still has to
+  // accept spends nothing on it.
+  let proof: Promise<Proof | null> | undefined;
+  const getProof = () => {
+    const current = getChallenge();
+    proof ??= current.then(prove).then((p) => {
+      if (!p) proof = challenge = undefined;
+      return p;
+    });
     return proof;
+  };
+  // Waits for the country, when it matters.
+  const decided = async () => {
+    if (undecided()) await getChallenge();
   };
 
   const send = (url: string, referrer: string, custom?: { name: string; data: Record<string, EventValue> }) => {
-    if (!allowed()) return;
-    // The payload is read now (title, URL), before waiting for the proof.
+    if (!allowed() && !undecided()) return;
+    // The payload is read now (title, URL), before waiting for the country and the proof.
     const payload: EventPayload["payload"] = {
       website,
       hostname: location.hostname,
@@ -242,7 +286,8 @@ export function start(script: HTMLScriptElement | null): () => void {
       payload.name = custom.name;
       if (Object.keys(custom.data).length > 0) payload.data = custom.data;
     }
-    getProof().then((p) => {
+    const ready = undecided() ? decided().then(() => (allowed() ? getProof() : null)) : getProof();
+    ready.then((p) => {
       // The visitor may have refused while the proof was being solved.
       if (!p || !allowed()) return;
       const body: EventPayload = { type: "event", p, payload };
@@ -280,7 +325,13 @@ export function start(script: HTMLScriptElement | null): () => void {
   // Whether the current page was counted, so that optIn() counts it once.
   let counted = false;
   const view = () => {
-    counted = allowed();
+    counted = allowed() || undecided();
+    if (undecided()) {
+      // Not counted after all if the country asks for consent first.
+      decided().then(() => {
+        if (!allowed()) counted = false;
+      });
+    }
     send(current, referrer);
   };
 
@@ -301,9 +352,17 @@ export function start(script: HTMLScriptElement | null): () => void {
     // Global Privacy Control on) has nothing to erase and sends nothing.
     optOut() {
       const counting = allowed();
+      const country = undecided() ? getChallenge() : null;
       choice = "out";
       storeChoice(choice);
       if (counting) erase();
+      // Refused before the country was known: it was being counted only if the
+      // country needs no consent.
+      else if (country) {
+        country.then((c) => {
+          if (c?.o === 0) erase();
+        });
+      }
     },
     optIn() {
       choice = "in";
@@ -311,6 +370,12 @@ export function start(script: HTMLScriptElement | null): () => void {
       if (!counted) view();
     },
     allowed,
+    // For the site's consent banner: whether to ask this visitor now. False
+    // without data-consent, after a choice and with Global Privacy Control on.
+    async needsConsent() {
+      await decided();
+      return consentFirst && currentChoice() === null && !globalPrivacyControl();
+    },
   };
   // window.stellytics.wallets(kit, KitEventType) (opt-in, #50): the tenant calls it once,
   // passing the kit and the enum. Subscribes only to WALLET_SELECTED and DISCONNECT,

@@ -603,6 +603,158 @@ describe("start", () => {
     });
   });
 
+  // data-consent="auto" (decision 0022): the gateway says whether the visitor's
+  // country asks for consent.
+  describe("consent by country", () => {
+    type Api = {
+      event(n: string): void;
+      optOut(): void;
+      optIn(): void;
+      allowed(): boolean;
+      needsConsent(): Promise<boolean>;
+    };
+    const api = () => (window as unknown as { stellytics: Api }).stellytics;
+    const settle = async () => {
+      for (let i = 0; i < 2000; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    const challenges = () => fetchMock.mock.calls.filter(([, init]) => init?.method !== "POST").map(([url]) => new URL(url));
+    const answering = (o: unknown) => {
+      fetchMock = gateway(() => Response.json({ t: TOKEN, d: BITS, o }));
+      vi.stubGlobal("fetch", fetchMock);
+    };
+    const load = (attrs: Record<string, string> = { "data-consent": "auto" }) => {
+      stop = start(script({ src: SRC, "data-site": SITE, ...attrs }));
+    };
+
+    afterEach(async () => {
+      await settle();
+      localStorage.clear();
+      delete (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl;
+    });
+
+    it("no opt-in needed: counts the page and its first events, with one challenge", async () => {
+      answering(0);
+      load();
+      api().event("early"); // before the gateway answers
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(2));
+      expect(sent(fetchMock).map((e) => e.payload.name ?? "view")).toEqual(["view", "early"]);
+      expect(api().allowed()).toBe(true);
+      expect(await api().needsConsent()).toBe(false);
+      expect(challenges().map((u) => u.search)).toEqual([`?s=${SITE}&o=1`]);
+      expect(localStorage.length).toBe(0);
+    });
+
+    it("opt-in needed: sends nothing and does not solve the proof until optIn, then counts the page once", async () => {
+      answering(1);
+      const digest = vi.spyOn(crypto.subtle, "digest");
+      load();
+      api().event("early");
+      expect(await api().needsConsent()).toBe(true);
+      await settle();
+      expect(posts(fetchMock)).toHaveLength(0);
+      expect(digest).not.toHaveBeenCalled();
+      expect(localStorage.length).toBe(0);
+
+      api().optIn();
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      await settle();
+      expect(posts(fetchMock)).toHaveLength(1);
+      expect(await api().needsConsent()).toBe(false);
+      expect(challenges()).toHaveLength(1);
+      digest.mockRestore();
+    });
+
+    it.each([["an older gateway", undefined], ["an odd answer", "0"], ["null", null]])(
+      "%s counts as opt-in needed",
+      async (_, o) => {
+        answering(o);
+        load();
+        expect(await api().needsConsent()).toBe(true);
+        await settle();
+        expect(posts(fetchMock)).toHaveLength(0);
+      },
+    );
+
+    it("no answer counts as opt-in needed, and the next event asks again", async () => {
+      let up = false;
+      fetchMock = gateway(() => (up ? Response.json({ t: TOKEN, d: BITS, o: 0 }) : new Response(null, { status: 503 })));
+      vi.stubGlobal("fetch", fetchMock);
+      load();
+      expect(await api().needsConsent()).toBe(true);
+      await settle();
+      expect(posts(fetchMock)).toHaveLength(0);
+      up = true;
+      api().event("later");
+      await vi.waitFor(() => expect(sent(fetchMock).map((e) => e.payload.name)).toEqual(["later"]));
+    });
+
+    it("optIn before the answer counts the page once, whatever the country", async () => {
+      for (const o of [0, 1]) {
+        localStorage.clear();
+        answering(o);
+        load();
+        api().optIn();
+        await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+        await settle();
+        expect(posts(fetchMock), `o = ${o}`).toHaveLength(1);
+        stop();
+      }
+    });
+
+    it("optOut before the answer asks for the erasure only where the visitor was being counted", async () => {
+      for (const [o, want] of [[0, 1], [1, 0]] as const) {
+        localStorage.clear();
+        answering(o);
+        load();
+        api().optOut();
+        await settle();
+        expect(posts(fetchMock), `o = ${o}`).toHaveLength(0);
+        expect(erasures(fetchMock), `o = ${o}`).toHaveLength(want);
+        stop();
+      }
+    });
+
+    it("a stored choice or Global Privacy Control decides without the country", async () => {
+      answering(1);
+      localStorage.setItem(CHOICE_KEY, "in");
+      load();
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      expect(await api().needsConsent()).toBe(false);
+      stop();
+
+      for (const gpc of [false, true]) {
+        answering(0);
+        localStorage.clear();
+        if (gpc) Object.defineProperty(navigator, "globalPrivacyControl", { value: true, configurable: true });
+        else localStorage.setItem(CHOICE_KEY, "out");
+        load();
+        expect(await api().needsConsent()).toBe(false);
+        await settle();
+        expect(fetchMock).not.toHaveBeenCalled();
+        stop();
+      }
+    });
+
+    it("other tags never ask about the country, and needsConsent follows the tag", async () => {
+      answering(0);
+      load({});
+      await vi.waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
+      expect(await api().needsConsent()).toBe(false);
+      expect(challenges()[0]!.search).toBe(`?s=${SITE}`);
+      stop();
+
+      // Any other value, a mistyped "auto" included, asks everywhere.
+      for (const value of ["required", "Auto", "auto "]) {
+        answering(0);
+        load({ "data-consent": value });
+        expect(await api().needsConsent(), value).toBe(true);
+        await settle();
+        expect(fetchMock).not.toHaveBeenCalled();
+        stop();
+      }
+    });
+  });
+
   it("writes no cookie or storage unless the visitor chooses", async () => {
     const cookie = vi.spyOn(document, "cookie", "set");
     const setItem = vi.spyOn(Storage.prototype, "setItem");

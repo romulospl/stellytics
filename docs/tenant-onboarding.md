@@ -67,15 +67,15 @@ The site must be served over **HTTPS** (or from `localhost`): the script solves 
 
 ### 3.2 Install the script
 
-The script is served by the gateway, with the version in the path and an SRI hash. The hashes of all versions are in [`packages/tracker/published/sri.json`](../packages/tracker/published/sri.json). The newest version is **v1.8.0**.
+The script is served by the gateway, with the version in the path and an SRI hash. The hashes of all versions are in [`packages/tracker/published/sri.json`](../packages/tracker/published/sri.json). The newest version is **v1.9.0**.
 
 **Static HTML and SPA.** In the `<head>` of every page (in an SPA, only in `index.html`):
 
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.8.0/n.js"
-  integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
+  src="https://<gateway>/s/v1.9.0/n.js"
+  integrity="sha384-FYa6eO/yeIUumxzekmxfq+Fg8tC8y8AW8Ee7B1lQNwDhCS7CKvuti6s7dZ7L3N2g"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>
@@ -89,8 +89,8 @@ An SPA needs nothing else: the script counts route changes made by `history.push
 <head>
   <script
     defer
-    src="https://<gateway>/s/v1.8.0/n.js"
-    integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
+    src="https://<gateway>/s/v1.9.0/n.js"
+    integrity="sha384-FYa6eO/yeIUumxzekmxfq+Fg8tC8y8AW8Ee7B1lQNwDhCS7CKvuti6s7dZ7L3N2g"
     crossOrigin="anonymous"
     data-site="<website-id>"
   />
@@ -106,7 +106,7 @@ The snippets above are the same as in [`examples/README.md`](../examples/README.
 - Each published version (`/s/vX.Y.Z/n.js`) **never changes**: the file is served with a one-year immutable cache and the hash comes from `sri.json`. If the content changed, the browser would reject the script because of `integrity`.
 - The script **never updates itself**. To change versions, change the path and the `integrity` in your HTML.
 - `crossorigin="anonymous"` is required together with `integrity`; the gateway responds with `Access-Control-Allow-Origin: *` for this.
-- Use **v1.8.0**, the newest. The table below shows what each published version brings.
+- Use **v1.9.0**, the newest. The table below shows what each published version brings.
 
 | Version | What it brings |
 |---|---|
@@ -119,6 +119,7 @@ The snippets above are the same as in [`examples/README.md`](../examples/README.
 | v1.6.0 | Hash routes in SPAs (`/#/route`) count as page views. |
 | v1.7.0 | The visitor can refuse (`optOut`), Global Privacy Control is honoured and `data-consent` waits for consent (section 3.6). The query string, the referrer's path and the browser language are no longer sent. |
 | v1.8.0 | Refusing (`optOut`) also erases that browser's visits of the day (section 3.6). |
+| v1.9.0 | `data-consent="auto"` waits for consent only where the visitor's country needs it, and `needsConsent()` tells the banner whether to appear (section 3.6). |
 
 Versions v1.0.0 to v1.3.0 stay as they were published and do not have `window.stellytics`; the examples in this guide use `window.stellytics` and need v1.4.0 or newer, and the wallet count needs v1.5.0.
 
@@ -172,7 +173,8 @@ The script and the endpoints use `/s/`, `/e`, `/x` and `/c`, without the terms t
 
 - **Refusing.** Put a button on your privacy page that calls `window.stellytics?.optOut()`. Nothing more is sent from that browser, on any page of the same origin. `optIn()` undoes it, and `allowed()` says whether visits are being counted.
 - **Erasing (v1.8.0).** The same `optOut()` erases that browser's visits of the day (UTC), within about 15 minutes. It reaches only today, from the same network and browser, and only when the page is on the domain you registered for the website or a subdomain of it. Call `optOut()` only when the visitor refuses, not as a default on every page load. For anything else, see section 7.3 of [`privacy.md`](privacy.md#73-answering-a-visitors-erasure-request).
-- **Asking first.** With `data-consent="required"` on the tag, nothing is sent until your consent banner calls `window.stellytics?.optIn()`.
+- **Asking only where needed (v1.9.0).** With `data-consent="auto"` on the tag, nothing is recorded until your consent banner calls `window.stellytics?.optIn()`, but only for visitors whose country needs consent; `await window.stellytics?.needsConsent()` tells whether to show the banner. An unknown country needs it.
+- **Asking everyone.** With `data-consent="required"`, nothing is sent until `optIn()`, in every country.
 - **Global Privacy Control.** A browser with it on is never counted.
 - The choice is kept in `localStorage` (`stellytics.choice`, `in` or `out`), only after the visitor makes it. If the browser blocks storage, it lasts until the page is closed.
 

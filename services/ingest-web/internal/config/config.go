@@ -25,6 +25,9 @@ type Config struct {
 	ClientIPHeader string
 	// ScriptDir is the directory served at /s/. Empty turns the route off.
 	ScriptDir string
+	// GeoDB is the GeoLite2 City database, to tell whether the visitor's
+	// country asks for opt-in. Empty or unreadable: every country does.
+	GeoDB string
 	// TrustedProxies are the networks from which X-Forwarded-For is accepted.
 	TrustedProxies []netip.Prefix
 	// RateLimit and RateBurst define the token bucket per truncated IP.
@@ -65,6 +68,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL:    getenv("DATABASE_URL"),
 		ClientIPHeader: or(getenv("CLIENT_IP_HEADER"), "x-stellytics-client-ip"),
 		ScriptDir:      getenv("SCRIPT_DIR"),
+		GeoDB:          getenv("GEO_DB"),
 	}
 	var errs []error
 

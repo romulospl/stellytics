@@ -9,8 +9,8 @@ Put this tag in the `<head>` of every page, with your gateway and website ID:
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.8.0/n.js"
-  integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
+  src="https://<gateway>/s/v1.9.0/n.js"
+  integrity="sha384-FYa6eO/yeIUumxzekmxfq+Fg8tC8y8AW8Ee7B1lQNwDhCS7CKvuti6s7dZ7L3N2g"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>
@@ -42,28 +42,46 @@ Put a button or link on your privacy page:
 
 The page with the button must also load the script, and be on the domain you registered for the website or a subdomain of it: an erasure request from any other site is ignored. France, the United Kingdom and Switzerland ask for this option; see [where opt-in is needed](../privacy.md#8-jurisdictions-where-opt-in-is-needed).
 
-## Ask for consent first
+## Ask for consent only where it is needed
 
-Some countries, such as Germany, ask for consent before any measurement. Add `data-consent="required"` to the tag:
+Some countries, such as Germany, ask for consent before any measurement. With `data-consent="auto"`, stellytics finds the visitor's country and waits for consent only where [our position](../privacy.md#8-jurisdictions-where-opt-in-is-needed) is that it is needed:
 
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.8.0/n.js"
-  integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
+  src="https://<gateway>/s/v1.9.0/n.js"
+  integrity="sha384-FYa6eO/yeIUumxzekmxfq+Fg8tC8y8AW8Ee7B1lQNwDhCS7CKvuti6s7dZ7L3N2g"
   crossorigin="anonymous"
   data-site="<website-id>"
-  data-consent="required"
+  data-consent="auto"
 ></script>
 ```
 
-The script then sends nothing until your consent banner calls `window.stellytics?.optIn()`. The current page is counted at that moment, and the choice lasts for the next visits. If the visitor withdraws consent, call `optOut()`, which also erases their visits of the day.
+Then show your banner only to who has to be asked:
+
+```html
+<script>
+  addEventListener("load", async () => {
+    if (await window.stellytics?.needsConsent()) showYourBanner();
+  });
+  // In the banner: accept calls window.stellytics?.optIn(), refuse calls window.stellytics?.optOut()
+</script>
+```
+
+- **Not asked:** visitors in France, Spain, Italy, the Netherlands, the United Kingdom, Switzerland, Brazil and California. You still need the button to refuse and the notice in your privacy policy.
+- **Asked:** everyone else, including when the country is unknown or the gateway does not answer.
+- `needsConsent()` is also false after the visitor has chosen and when the browser has Global Privacy Control on.
+- The country is found from the truncated IP and never stored or sent to your page. It can be wrong, for example behind a VPN.
+
+To ask in every country, use `data-consent="required"` instead.
+
+Where consent is needed, the script records nothing until your consent banner calls `window.stellytics?.optIn()`. The current page is counted at that moment, and the choice lasts for the next visits. If the visitor withdraws consent, call `optOut()`, which also erases their visits of the day.
 
 ## Versions never change
 
 - Each version (`/s/vX.Y.Z/n.js`) is immutable, and the script never updates itself.
 - To upgrade, change the version in the path **and** the `integrity` hash.
-- Use **v1.8.0**. Custom events need v1.4.0 or newer, wallet counts v1.5.0, the visitor's choice v1.7.0, and erasing the day's visits on refusal v1.8.0.
+- Use **v1.9.0**. Custom events need v1.4.0 or newer, wallet counts v1.5.0, the visitor's choice v1.7.0, erasing the day's visits on refusal v1.8.0, and `data-consent="auto"` v1.9.0. On an older version, `auto` asks in every country.
 
 ## What a page view carries
 

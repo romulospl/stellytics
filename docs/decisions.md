@@ -24,6 +24,8 @@ The architecture decisions of stellytics (formerly ADRs), one short section each
 | [0018](#0018-daily-random-key-for-the-umami-session-id) | Daily random key for the Umami session ID | In force |
 | [0019](#0019-web-aggregates) | Long-term web aggregates, short raw retention | In force; aggregates no longer expire |
 | [0020](#0020-visitor-choice-in-the-script) | Visitor's choice in the script | In force |
+| [0021](#0021-erasure-asked-by-the-visitor-from-the-script) | Erasure asked by the visitor, from the script | In force |
+| [0022](#0022-consent-asked-by-country) | Consent asked by country | In force |
 
 ## 0001. Base tool
 
@@ -150,7 +152,7 @@ Replaced by [0014](#0014-infra-in-docker-compose). Nginx with Certbot on the hos
 
 ## 0020. Visitor choice in the script
 
-- Script v1.7.0 has an opt-out (`window.stellytics.optOut()`), its reverse (`optIn()`) and `allowed()`. With `data-consent` on the tag, nothing is sent before `optIn()`. A browser with Global Privacy Control on is never measured: the script sends nothing, and the gateway drops any event with the `Sec-GPC: 1` header, which covers the versions before v1.7.0.
+- Script v1.7.0 has an opt-out (`window.stellytics.optOut()`), its reverse (`optIn()`) and `allowed()`. With `data-consent` on the tag, nothing is sent before `optIn()` (with the value `auto`, only where the visitor's country needs it: [decision 0022](#0022-consent-asked-by-country)). A browser with Global Privacy Control on is never measured: the script sends nothing, and the gateway drops any event with the `Sec-GPC: 1` header, which covers the versions before v1.7.0.
 - The choice is stored in `localStorage` as `in` or `out`, and only after the visitor makes it. This is the one exception to "no browser storage"; an identifier is never stored.
 - From v1.7.0 the script sends no query string (`utm_*` included), only the referrer's site and no browser language.
 - **Why:** RFP 3.2 asks for compliance without opt-in and for the list of countries where that is not possible. France, the United Kingdom and Switzerland accept audience measurement without opt-in only if the visitor can refuse; the French criteria also rule out `utm_*` and the referrer's path, and the Spanish list of allowed measures does not include the language ([`privacy.md`](privacy.md), section 8). No metric of the RFP uses what was removed.
@@ -189,6 +191,16 @@ Replaced by [0014](#0014-infra-in-docker-compose). Nginx with Certbot on the hos
 - The two databases do not commit together: if recording fails right after the sessions are erased, the erasure has no `visitor.erased` row.
 - The queue is emptied by the rollup job with its web part on (`UMAMI_DATABASE_URL`, set in both Compose files). Without it, requests would stay queued, up to the cap.
 - After a point-in-time restore, erasures made after the target come back and cannot be repeated; the retention removes those events within 7 days.
+
+## 0022. Consent asked by country
+
+- Since script v1.9.0, `data-consent="auto"` on the tag makes stellytics apply the table in [`privacy.md`](privacy.md), section 8.2, by itself: it waits for `optIn()` only where the visitor's country needs consent. `needsConsent()` tells the site's banner whether to appear.
+- The gateway finds the country from the truncated IP, in memory, when the script asks for its challenge (`GET /c` with `o=1`), and answers only `1` (opt-in needed) or `0`. The country is not sent, stored or logged.
+- **Only the jurisdictions with "Yes" in the table skip the question** (`services/ingest-web/internal/optin`; a test compares the code with the document). Everything else needs consent: the countries with "No", the ones nobody checked (the other US states among them), an IP with no country, an older gateway and a gateway that does not answer.
+- The country database is the GeoLite2 City file that ships in the Umami image, the one behind the country statistics. A one-shot Compose service (`geo-db`) copies it to a volume the gateway reads. It is not put in the gateway's image, which this repository publishes, because it has a license of its own.
+- **Why:** RFP 3.2 asks for compliance without opt-in and for the jurisdictions where that is not possible. With one setting per tag, a site had to find the visitor's country by itself to ask only where needed, or ask everyone.
+- **Alternatives rejected:** asking the Umami API (it only geolocates an event it stores); a separate route (the script already makes the challenge request on every page); sending the country to the page (the site does not need it).
+- **Consequences:** with `auto`, a visitor who has not chosen causes one request before any consent, with the site ID and nothing read from the device, to learn whether consent is needed. The answer is as good as the database: a VPN or a wrong entry gives another country's rule. A page whose challenge fails asks for consent and counts nothing.
 
 ## Adding a decision
 

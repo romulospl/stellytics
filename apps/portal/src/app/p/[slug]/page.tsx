@@ -179,8 +179,9 @@ export default async function PublicCardPage({ params }: { params: Promise<{ slu
       <header className="mt-8 max-w-3xl">
         <h1 className="text-4xl font-bold tracking-tight md:text-6xl">{web.name}</h1>
         <p className="mt-4 text-lg text-muted">
-          How people use {web.name} on Stellar, over the {period.label.toLowerCase()}. Open to everyone, measured by
-          stellytics.
+          {sample
+            ? `What the public card of a project on Stellar looks like, over the ${period.label.toLowerCase()}. Open to everyone, filled here with made-up numbers.`
+            : `How people use ${web.name} on Stellar, over the ${period.label.toLowerCase()}. Open to everyone, measured by stellytics.`}
         </p>
       </header>
 

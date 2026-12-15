@@ -35,14 +35,16 @@ When upgrading the Umami version, check whether these names (columns, route and 
 
 ## Session ID keyed by the gateway (decision 0018)
 
-Umami 3.4.1 computes the session ID as `uuid5(hash(website_id, ip, user_agent, salt, distinct_id, hash(APP_SECRET)))`, where the salt is `hash(start of the month)` (`getSalt` in `src/lib/crypto.ts`; `SALT_ROTATION` is not set). `distinct_id` is the `id` field of the event's payload, cut to 50 characters.
+Umami 3.4.1 computes the session ID as `uuid5(hash(website_id, ip, user_agent, salt, distinct_id, hash(APP_SECRET)))`, where the salt is the hash of the start of the month, week or day, chosen by `SALT_ROTATION` (`getSalt` in `src/lib/crypto.ts`; default `month`). `distinct_id` is the `id` field of the event's payload, cut to 50 characters.
 
 The gateway never relays the client's `id`. It fills the field itself with a visitor token keyed with a random key that lives only in its memory and changes every UTC day (`services/ingest-web/internal/dailykey`, [decision 0018](decisions.md#0018-daily-random-key-for-the-umami-session-id)). Two effects in the `umami` database:
 
 - `session.session_id` can no longer be recomputed after the day ends, even with `APP_SECRET`, the IP and the User-Agent.
 - `session.distinct_id` holds the token of the day (32 base64url characters). It is as short-lived as the session ID.
 
-No Umami setting or patch is involved. When upgrading Umami, check that `/api/send` still accepts `payload.id` and still mixes it into the session ID. The end-to-end test `TestVisitorTokenGroupsSession` (`services/ingest-web/e2e/visitor_token_test.go`, in the `compose` job) checks it on the real Umami: the token reaches `session.distinct_id`, one visitor keeps one session and another visitor gets a different one. `TestSendVisitorToken` (`services/ingest-web/internal/relay/relay_test.go`) covers the gateway side.
+**`SALT_ROTATION=day`** is set on the `umami` service in both Compose files as a second layer: if the gateway's token were ever missing, the sessions would still be split per UTC day instead of per month. It does not replace the token: Umami's salt is the hash of a date, with nothing random in it, so on its own the session ID would stay recomputable with `APP_SECRET`.
+
+No patch is involved. When upgrading Umami, check that `/api/send` still accepts `payload.id` and still mixes it into the session ID. The end-to-end test `TestVisitorTokenGroupsSession` (`services/ingest-web/e2e/visitor_token_test.go`, in the `compose` job) checks it on the real Umami: the token reaches `session.distinct_id`, one visitor keeps one session and another visitor gets a different one. `TestSendVisitorToken` (`services/ingest-web/internal/relay/relay_test.go`) covers the gateway side.
 
 ## Event retention (#154)
 

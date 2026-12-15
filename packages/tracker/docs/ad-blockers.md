@@ -4,12 +4,13 @@ The script and the gateway endpoints must not be blocked by the lists that come 
 
 ## What is tested
 
-Three requests, made by a tenant's page:
+Four requests, made by a tenant's page:
 
 | Request | Type | Who makes it |
 | --- | --- | --- |
 | `GET https://<gateway>/s/vX.Y.Z/n.js` (all versions in `published/sri.json`) | `script` | the tenant's `<script>` tag |
 | `POST https://<gateway>/e` | `xmlhttprequest` (`fetch`) | the script, on every event |
+| `POST https://<gateway>/x` (since v1.8.0) | `xmlhttprequest` (`fetch`) | the script, when the visitor refuses (decision 0021) |
 | `GET https://<gateway>/c?s=<website-id>` | `xmlhttprequest` (`fetch`) | the script, to get the JS proof challenge |
 
 Each one is evaluated from a third-party page (`www.tenant-site.example.net`, the common case) and from a page on the same domain as the gateway (`www.example.com`).
@@ -45,7 +46,7 @@ Each list must turn into at least 20 network rules once parsed; an error or capt
 Run of 14 November 2026 (lists: EasyList 202611140151, EasyPrivacy 202611140158, uBlock filters of 9 November 2026, privacy, badware and quick-fixes of 13 November 2026, unbreak of 6 November 2026), matcher `@ghostery/adblocker` 2.20.3:
 
 - **None of the three requests is blocked** on `gw.example.com`, in the two published versions (v1.0.0 and v1.1.0), from a third-party page or from the same domain.
-- Umami's default paths are blocked on the same host: `/umami.js` by the rule `/umami.js` and `/api/collect` by the rule `/api/collect|$ping,xhr`. That is why the gateway uses `/s/`, `/e` and `/c`, and relays to Umami's `/api/send` only on the server side.
+- Umami's default paths are blocked on the same host: `/umami.js` by the rule `/umami.js` and `/api/collect` by the rule `/api/collect|$ping,xhr`. That is why the gateway uses `/s/`, `/e` and `/c` (and `/x` since v1.8.0; on 15 December 2026 the check, run with the nine published versions and the four requests, blocked none on `gw.example.com`), and relays to Umami's `/api/send` only on the server side.
 - Today no default list blocks by subdomain name: `analytics.`, `track.`, `tracking.`, `collect.`, `umami.`, `stats.`, `metrics.`, `telemetry.`, `insights.`, `events.`, `ingest.` and `stellytics.` on `example.com` pass.
 
 ## Host recommendation

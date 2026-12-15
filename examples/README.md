@@ -22,8 +22,8 @@ In the `<head>` of every page (in an SPA, only in `index.html`):
 ```html
 <script
   defer
-  src="https://<gateway>/s/v1.7.0/n.js"
-  integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
+  src="https://<gateway>/s/v1.8.0/n.js"
+  integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
   crossorigin="anonymous"
   data-site="<website-id>"
 ></script>
@@ -39,8 +39,8 @@ In `app/layout.tsx`, inside `<head>`:
 <head>
   <script
     defer
-    src="https://<gateway>/s/v1.7.0/n.js"
-    integrity="sha384-+RS6zXim2wPUS3nDPYrJDyLgycbJv3TxcqvxGbCE/AZArdQqN5uoCTIqrDP9xmHJ"
+    src="https://<gateway>/s/v1.8.0/n.js"
+    integrity="sha384-+oddat/PWAYmqPPNeb987bx/RDfLmt0yNAI3DWcyli65aamEhdihW09w2/7LADtv"
     crossOrigin="anonymous"
     data-site="<website-id>"
   />

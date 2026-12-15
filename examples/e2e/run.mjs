@@ -31,6 +31,9 @@ const { token } = await umami("POST", "/api/auth/login", null, {
 });
 
 const examples = ["static", "spa", "next", "wallet"];
+// The static example is served from 127.0.0.1: the gateway takes an erasure
+// request only from a page of the site's own domain.
+const domains = { static: "127.0.0.1" };
 const sites = {};
 let tenantId;
 let status = 1;
@@ -44,7 +47,7 @@ try {
   for (const name of examples) {
     await stellytics`
       INSERT INTO site (tenant_id, name, domain, umami_website_id)
-      VALUES (${tenantId}, ${name}, ${`${name}.e2e.example`}, ${sites[name]})`;
+      VALUES (${tenantId}, ${name}, ${domains[name] ?? `${name}.e2e.example`}, ${sites[name]})`;
   }
 
   const result = spawnSync("playwright", ["test", ...process.argv.slice(2)], {

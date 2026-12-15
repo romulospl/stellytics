@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -83,5 +84,52 @@ func TestHeartbeat(t *testing.T) {
 	status = http.StatusServiceUnavailable
 	if ue, ok := errors.AsType[*UpstreamError](c.Heartbeat(context.Background())); !ok || ue.Status != 503 {
 		t.Errorf("Heartbeat with 503 did not return UpstreamError")
+	}
+}
+
+// The gateway's visitor token goes in the payload's `id`; an `id` sent by the
+// client never does.
+func TestSendVisitorToken(t *testing.T) {
+	var got struct {
+		Payload map[string]any `json:"payload"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Payload = nil
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+	base, _ := url.Parse(srv.URL)
+	const site = "6f1c2b9e-3a4d-4c8e-9f00-1234567890ab"
+	ev, err := Decode(strings.NewReader(`{"type":"event","payload":{"website":"` + site + `","url":"/a","id":"from-client"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("203.0.113.0")
+
+	plain := NewClient(base, "x-stellytics-client-ip", srv.Client())
+	if err := plain.Send(context.Background(), ev, "ua", ip); err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := got.Payload["id"]; ok {
+		t.Errorf("without a token, id must be absent; got %v", id)
+	}
+
+	var args []string
+	withToken := NewClient(base, "x-stellytics-client-ip", srv.Client()).
+		WithVisitorToken(func(s string, a netip.Addr, ua string) string {
+			args = []string{s, a.String(), ua}
+			return "daily-token"
+		})
+	if err := withToken.Send(context.Background(), ev, "ua", ip); err != nil {
+		t.Fatal(err)
+	}
+	if got.Payload["id"] != "daily-token" {
+		t.Errorf("id = %v, want the gateway token", got.Payload["id"])
+	}
+	if got.Payload["url"] != "/a" || got.Payload["website"] != site {
+		t.Errorf("the other payload fields must be kept: %v", got.Payload)
+	}
+	if want := []string{site, "203.0.113.0", "ua"}; strings.Join(args, "|") != strings.Join(want, "|") {
+		t.Errorf("token called with %v, want %v", args, want)
 	}
 }

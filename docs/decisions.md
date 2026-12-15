@@ -21,6 +21,7 @@ The architecture decisions of stellytics (formerly ADRs), one short section each
 | [0015](#0015-optional-rfp-features) | Optional RFP features | In force |
 | [0016](#0016-production-on-a-vps) | Production on one VPS | In force |
 | [0017](#0017-operator-invites) | Operator invites | In force in the code; disabled since #186 |
+| [0018](#0018-daily-random-key-for-the-umami-session-id) | Daily random key for the Umami session ID | In force |
 
 ## 0001. Base tool
 
@@ -123,6 +124,14 @@ Replaced by [0014](#0014-infra-in-docker-compose). Nginx with Certbot on the hos
 
 - `operator.mjs invite` e-mails a single-use link, valid for 3 days; only the token's SHA-256 is stored, and the row is deleted once used. Only people with SSH and sudo on the server can run it. Every step goes to `audit_log`.
 - Since #186 the portal has no `/invite` page, so the command is disabled; use `operator.mjs create`.
+
+## 0018. Daily random key for the Umami session ID
+
+- The gateway fills the `id` field of every event it relays with a **visitor token**: an HMAC of the site, the UTC day, the truncated IP and the User-Agent, keyed with 32 random bytes that exist only in the gateway's memory and are replaced at each UTC day boundary (`services/ingest-web/internal/dailykey`). Umami 3.4.1, still unpatched, mixes that field into its session ID. An `id` sent by the client is still dropped.
+- The rollup job blanks `region` and `city` in Umami's `session` table and keeps `country`.
+- **Why:** Umami derives the session ID from the site, the truncated IP, the User-Agent, a salt computed from the date and `APP_SECRET`. Nothing in it is random, so whoever holds the secret could recompute a visitor's ID months later; that makes the stored events personal data that nobody can reliably match to a person asking for erasure. With the daily key gone, a past ID cannot be recomputed by anyone. RFP 3.2 asks to minimize the set of users who can exercise the right to erasure and accepts limits on unique-visitor tracking across sessions; it asks for geography at country level only.
+- **Consequences:** unique visitors are counted per UTC day (a person who returns on five days counts five times in a longer period); a visit that crosses UTC midnight becomes two sessions; a gateway restart draws a new key, so that day's visitors may count twice; the key is per process, so more than one gateway instance would need a shared key. Individual events are still stored for the retention period, grouped by an ID that is valid for one day; whether that is anonymous data is a legal conclusion ([`privacy.md`](privacy.md), sections 7 and 9).
+- **Data stored before this decision** keeps the old, recomputable IDs until retention removes it. Changing `UMAMI_APP_SECRET` once at the cut-over, and destroying the old value, makes those IDs unrecoverable at once ([`runbooks/secret-rotation.md`](runbooks/secret-rotation.md)).
 
 ## Adding a decision
 

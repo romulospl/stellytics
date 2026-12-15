@@ -147,7 +147,10 @@ export default async function DemoOperatorPage({ searchParams }: { searchParams:
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-muted">Changes are {vsLabel}. Projects with several websites add them up.</p>
+      <p className="mt-2 text-xs text-muted">
+        Changes are {vsLabel}. Projects with several websites add them up. Visitors are counted per day (UTC): someone
+        who returns on another day counts again.
+      </p>
 
       <div className={`${cardClass} mt-4`}>
         <h2 className="text-[0.8125rem] font-medium text-muted">Visitors per {period.unit}</h2>

@@ -2,7 +2,7 @@
 
 Routes, responses and variables are documented in the folder's `README.md`. Anti-bot layers and limits in `docs/anti-bot-and-supply-chain.md`. There is no E3 spec; the contract is here and in the gateway and tracker READMEs.
 
-- `main.go` only builds the configuration and the server; routes in `handler.go`; packages in `internal/` (`config`, `clientip`, `limit`, `site`, `relay`, `proof`, `fingerprint`).
+- `main.go` only builds the configuration and the server; routes in `handler.go`; packages in `internal/` (`config`, `clientip`, `limit`, `site`, `relay`, `proof`, `fingerprint`, `dailykey`).
 - Routes: `POST /e` (JSON with `Content-Type` `text/plain` or `application/json`, open CORS, no cookies), `GET /c` (JS proof challenge), `GET /s/` (files from `SCRIPT_DIR`, one-year immutable cache) and `GET /healthz` (503 when Postgres or Umami does not respond; cached 5 s).
 - Order in `POST /e`: JS proof, `ingest_site`, fingerprints, relay.
 
@@ -15,6 +15,7 @@ Routes, responses and variables are documented in the folder's `README.md`. Anti
 ## Relay to Umami
 
 - The payload relayed to `UMAMI_URL/api/send` is rebuilt with only `website`, `hostname`, `url`, `referrer`, `title`, `language` and `screen`. Never relay the client's `ip`, `userAgent`, `id` or `timestamp`: Umami would accept them and the client could change IP or session.
+- **Visitor token (decision 0018, `internal/dailykey`):** the relay adds its own `id`, an HMAC of site, UTC day, truncated IP and User-Agent keyed with 32 random bytes that live only in memory and change every UTC day. Umami mixes it into the session ID. Never log the key or the token, never derive the key from a secret or the date, and never persist it: the point is that a past session ID cannot be recomputed.
 - Umami only receives `Content-Type`, the original `User-Agent` and the **already truncated** IP (`clientip.Truncate`) in the `CLIENT_IP_HEADER` header. `X-Forwarded-For` is only trusted from `TRUSTED_PROXIES`.
 - **Stale cache (#52, PR #127):** `SITE_STALE_TTL` (default `0`, max 1 h) in `internal/site`: with the database down, serves the last answer for an ACCEPTED site for up to that time (2 s circuit breaker); never seen, unknown or refused sites return 503 after the TTL. A tenant removed during the outage keeps accepting events for up to `SITE_CACHE_TTL` + `SITE_STALE_TTL`. Passed in `prod.yaml`, off by default.
 - **Relay limit (PR #130, ADR 0011):** `RELAY_MAX_INFLIGHT` (default `0`, off) and `RELAY_QUEUE_WAIT` (default 250 ms) in `internal/relay/limited.go`: with no slot in time, `POST /e` answers `503` with `Retry-After`, the event is lost and the just-admitted fingerprint returns to the quota. The `503` only happens for an accepted site within quota, which reveals site status and quota under saturation: **maintainer decision pending** (ADR 0011), so do not enable it in production yet. Passed in `prod.yaml`, off by default.

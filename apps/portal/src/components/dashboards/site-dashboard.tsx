@@ -73,6 +73,10 @@ export function SiteDashboardView({ period, data }: { period: Period; data: Site
           upIsGood={false}
         />
       </MetricStrip>
+      {/* Decision 0018: the session ID is valid for one UTC day. */}
+      <p className="mt-2 text-xs text-muted">
+        Unique visitors are counted per day (UTC): someone who returns on another day counts again.
+      </p>
 
       <ChartFrame
         className="mt-4"

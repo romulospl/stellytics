@@ -10,7 +10,9 @@
 // With UMAMI_DATABASE_URL set, the same run also applies the retention of the
 // web events in the umami database (#154): it deletes events and sessions
 // older than UMAMI_RETENTION_DAYS (default 183, about six months). Umami
-// 3.4.1 has no retention setting of its own; this job does the pruning.
+// 3.4.1 has no retention setting of its own; this job does the pruning. It
+// also blanks the region and the city of the sessions, keeping only the
+// country (RFP 3.2).
 package main
 
 import (
@@ -128,6 +130,19 @@ func pruneUmami(ctx context.Context, pool *pgxpool.Pool, days int) (events, sess
 	return events, tag.RowsAffected(), nil
 }
 
+// clearUmamiLocation blanks the region and the city that Umami 3.4.1 stores in
+// each session (it geolocates the truncated IP down to the city). RFP 3.2 asks
+// for geography at country level only, and the portal reads only `country`, so
+// the finer location is dropped on every run. It returns the sessions changed.
+func clearUmamiLocation(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	tag, err := pool.Exec(ctx, `UPDATE session SET region = NULL, city = NULL
+		WHERE region IS NOT NULL OR city IS NOT NULL`)
+	if err != nil {
+		return 0, fmt.Errorf("session: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func run(log *slog.Logger) error {
 	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
@@ -188,6 +203,14 @@ func run(log *slog.Logger) error {
 					log.Error("Umami retention failed", "err", umamiErr)
 				} else {
 					log.Info("Umami retention finished", "events", events, "sessions", sessions)
+				}
+				locCtx, locCancel := context.WithTimeout(ctx, cfg.Interval)
+				cleared, locErr := clearUmamiLocation(locCtx, umamiPool)
+				locCancel()
+				if locErr != nil {
+					log.Error("Umami location clearing failed", "err", locErr)
+				} else if cleared > 0 {
+					log.Info("Umami location cleared", "sessions", cleared)
 				}
 			}
 		}

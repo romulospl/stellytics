@@ -25,6 +25,7 @@ import (
 
 	"github.com/romulospl/stellytics/services/ingest-web/internal/clientip"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/config"
+	"github.com/romulospl/stellytics/services/ingest-web/internal/dailykey"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/fingerprint"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/limit"
 	"github.com/romulospl/stellytics/services/ingest-web/internal/proof"
@@ -86,7 +87,10 @@ func run(log *slog.Logger) error {
 		go logStale(ctx, log, sites, time.Minute)
 	}
 
-	umami := relay.NewClient(cfg.UmamiURL, cfg.ClientIPHeader, &http.Client{Timeout: 10 * time.Second})
+	// The key behind the visitor token lives only in this process and changes
+	// every UTC day (package dailykey).
+	umami := relay.NewClient(cfg.UmamiURL, cfg.ClientIPHeader, &http.Client{Timeout: 10 * time.Second}).
+		WithVisitorToken(dailykey.New().Token)
 	var sender relay.Sender = umami
 	if cfg.RelayMaxInflight > 0 {
 		limited := relay.NewLimited(sender, cfg.RelayMaxInflight, cfg.RelayQueueWait)

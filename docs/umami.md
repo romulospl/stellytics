@@ -33,6 +33,17 @@ The end-to-end test `TestRecorderRecordsNothing` (`services/ingest-web/e2e/recor
 
 When upgrading the Umami version, check whether these names (columns, route and tables) changed and adjust the test and this page.
 
+## Session ID keyed by the gateway (decision 0018)
+
+Umami 3.4.1 computes the session ID as `uuid5(hash(website_id, ip, user_agent, salt, distinct_id, hash(APP_SECRET)))`, where the salt is `hash(start of the month)` (`getSalt` in `src/lib/crypto.ts`; `SALT_ROTATION` is not set). `distinct_id` is the `id` field of the event's payload, cut to 50 characters.
+
+The gateway never relays the client's `id`. It fills the field itself with a visitor token keyed with a random key that lives only in its memory and changes every UTC day (`services/ingest-web/internal/dailykey`, [decision 0018](decisions.md#0018-daily-random-key-for-the-umami-session-id)). Two effects in the `umami` database:
+
+- `session.session_id` can no longer be recomputed after the day ends, even with `APP_SECRET`, the IP and the User-Agent.
+- `session.distinct_id` holds the token of the day (32 base64url characters). It is as short-lived as the session ID.
+
+No Umami setting or patch is involved. When upgrading Umami, check that `/api/send` still accepts `payload.id` and still mixes it into the session ID. The end-to-end test `TestVisitorTokenGroupsSession` (`services/ingest-web/e2e/visitor_token_test.go`, in the `compose` job) checks it on the real Umami: the token reaches `session.distinct_id`, one visitor keeps one session and another visitor gets a different one. `TestSendVisitorToken` (`services/ingest-web/internal/relay/relay_test.go`) covers the gateway side.
+
 ## Event retention (#154)
 
 Umami 3.4.1 **has no** event retention setting of its own (no environment variable erases old data). Retention is applied by the rollup job (`services/rollup`), on every run, with the URL of the `umami` database:
@@ -48,5 +59,7 @@ What the job erases, in this order:
 2. **Sessions** in `session` of the same age that no longer back any event — the session of a visitor who keeps coming back stays, so that its recent events keep their browser, system and location.
 
 The Umami 3.4.1 schema has no foreign keys between these tables, so the order is a choice, not a requirement; the run is idempotent. The test `TestPruneUmami` (`services/rollup/main_test.go`) checks the behavior on a temporary database.
+
+On the same run, the job also blanks `session.region` and `session.city` (decision 0018): Umami geolocates the truncated IP down to the city with its bundled GeoLite2-City database, RFP 3.2 asks for country only, and the portal reads only `country`. A session keeps its region and city for at most one rollup interval. The same test covers it.
 
 The value of 183 days is the decision recorded in `docs/privacy.md` (section 6), pending validation with legal counsel (checklist in section 9).

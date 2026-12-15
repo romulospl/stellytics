@@ -213,7 +213,10 @@ export default async function PublicCardPage({ params }: { params: Promise<{ slu
           <li>Every figure is measured by the platform itself, not reported by the project.</li>
           <li>The page shows totals only, never a single visitor, page or endpoint.</li>
           <li>No cookies, no browser storage and no stored IP addresses.</li>
-          <li>Each visitor is counted once per website, and all times are UTC.</li>
+          <li>
+            Each visitor is counted once per website and per day; someone who returns on another day counts again. All
+            times are UTC.
+          </li>
           <li>The current day is still in progress, so its bar is hatched.</li>
         </ul>
       </section>

@@ -89,8 +89,10 @@ func run(log *slog.Logger) error {
 
 	// The key behind the visitor token lives only in this process and changes
 	// every UTC day (package dailykey).
+	keys := dailykey.New()
+	go keys.Run(ctx)
 	umami := relay.NewClient(cfg.UmamiURL, cfg.ClientIPHeader, &http.Client{Timeout: 10 * time.Second}).
-		WithVisitorToken(dailykey.New().Token)
+		WithVisitorToken(keys.Token)
 	var sender relay.Sender = umami
 	if cfg.RelayMaxInflight > 0 {
 		limited := relay.NewLimited(sender, cfg.RelayMaxInflight, cfg.RelayQueueWait)

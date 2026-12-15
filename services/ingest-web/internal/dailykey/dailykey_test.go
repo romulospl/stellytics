@@ -2,9 +2,11 @@ package dailykey
 
 import (
 	"bytes"
+	"context"
 	"net/netip"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -61,6 +63,34 @@ func TestRotatesAtUTCMidnight(t *testing.T) {
 	if bytes.Equal(k.key, make([]byte, 32)) {
 		t.Fatal("the new key must not be zero")
 	}
+}
+
+// With no event at all, the key of the day is wiped at UTC midnight.
+func TestRunRotatesWithoutEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// synctest starts at a UTC midnight.
+		time.Sleep(22 * time.Hour)
+		k := New()
+		k.Token(siteA, ip, ua)
+		old := k.key
+		go k.Run(ctx)
+
+		time.Sleep(2*time.Hour - time.Second)
+		synctest.Wait()
+		if bytes.Equal(old, make([]byte, 32)) {
+			t.Fatal("the key was wiped before midnight")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if !bytes.Equal(old, make([]byte, 32)) {
+			t.Fatal("the key must be wiped at midnight, with no event")
+		}
+		if k.day != "2000-01-02" || bytes.Equal(k.key, old) {
+			t.Fatalf("no new key for the new day: day %s", k.day)
+		}
+	})
 }
 
 // Two processes (or one process after a restart) never share a key.

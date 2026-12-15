@@ -16,7 +16,7 @@ Related: [`architecture.md`](architecture.md), [`privacy.md`](privacy.md), [`dep
 
 Visit statistics are only worth something if they are hard to inflate. Whoever wants to inflate a project's numbers (to look more used, or to pollute a competitor's dashboard) only needs to send events to the public ingestion endpoint (`POST /e`, in [`services/ingest-web/handler.go`](../services/ingest-web/handler.go)). The site ID (a UUID) is not a secret: it is in the HTML of whoever installs the script.
 
-stellytics does not try to tell "human" from "robot" with certainty. The strategy is to **make fake traffic more expensive** and to **limit the damage** from each origin, with no cookie, no storage and without keeping the full IP (see [`privacy.md`](privacy.md)).
+stellytics does not try to tell "human" from "robot" with certainty. The strategy is to **make fake traffic more expensive** and to **limit the damage** from each origin, with no cookie, no identifier in the browser and without keeping the full IP (see [`privacy.md`](privacy.md)).
 
 ### Layers, in the order the gateway applies them
 
@@ -30,6 +30,8 @@ stellytics does not try to tell "human" from "robot" with certainty. The strateg
 | 4 | Site exists and accepts ingestion | [`internal/site`](../services/ingest-web/internal/site/site.go) (view `ingest_site`) | cache of at most 1 min (`SITE_CACHE_TTL`) | no | `204`, event dropped |
 | 5 | Limit of distinct fingerprints per IP and site | [`internal/fingerprint`](../services/ingest-web/internal/fingerprint/fingerprint.go) | `FINGERPRINT_LIMIT` 50 per `FINGERPRINT_WINDOW` of 10 min | only `FINGERPRINT_LIMIT`; the window is not | `204`, event dropped |
 | 6 | Relay to Umami with a rebuilt payload | [`internal/relay`](../services/ingest-web/internal/relay/relay.go) | only `website`, `hostname`, `url`, `referrer`, `language`, `screen` (plus `name` and `data` of a custom event), and an `id` the gateway fills with its daily visitor token (decision 0018); `title` is dropped; optional: `RELAY_MAX_INFLIGHT` simultaneous relays (default 0, off) and `RELAY_QUEUE_WAIT` 250 ms ([ADR 0011](decisions.md#0011-umami-relay-limit)) | yes (off by default) | `204` when the relay limit is on and there is no free slot; the event is lost |
+
+Between layers 1 and 2 the gateway also drops, with `204`, every event from a browser with Global Privacy Control on (`Sec-GPC: 1`). It is a privacy rule, not an anti-bot layer ([decision 0020](decisions.md#0020-visitor-choice-in-the-script)).
 
 Failures of layers 3, 4 and 5 answer `204`, the same as success, so as not to hint at which rule blocked the event or whether a site exists (E2 spec, section 6, in [`e2-tenants-and-access-control.md`](specs/e2-tenants-and-access-control.md)). This applies only to those layers; other responses from `handler.go` are visible to whoever tests:
 

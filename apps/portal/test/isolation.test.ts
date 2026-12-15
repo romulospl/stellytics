@@ -447,12 +447,22 @@ describe("public demo", () => {
     const sampleNote = ["Sample data, not real traffic."];
     const realNote = ["Public demo: this is Stellytics measuring its own site."];
 
+    // The card's own sentences follow the mode too: sample figures were not measured.
+    const card = async (slug: string) => renderToStaticMarkup(await PublicCardPage({ params: Promise.resolve({ slug }) }));
+
     expect(await notes("stellytics")).toEqual([sampleNote, sampleNote, sampleNote]);
+    const sampleCard = await card("stellytics");
+    expect(sampleCard).toContain("made-up numbers");
+    expect(sampleCard).not.toContain("measured by stellytics");
+    expect(sampleCard).not.toContain("How people use");
 
     const slugA = await slugOf(A.tenantId);
     process.env.DEMO_TENANT_SLUG = slugA;
     resetDemoCache();
     expect(await notes(slugA)).toEqual([realNote, realNote, realNote]);
+    const realCard = await card(slugA);
+    expect(realCard).toContain("measured by stellytics");
+    expect(realCard).not.toContain("made-up");
   });
 
   it("anonymous request reads only the demo tenant, whatever the URL says", async () => {
